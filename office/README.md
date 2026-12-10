@@ -21,9 +21,11 @@ python3 office/server.py
 # then open http://localhost:8011/
 ```
 
-The chat dock's **Claude** dropdowns pick the mode (your **subscription** via Claude Code, or an
-**API key**), the model, and the thinking level. Defaults come from `office/.env`
-(copy `office/.env.example`). Full setup: the main README, section 8.
+The chat dock's dropdowns pick where replies come from: your **Claude plan** (via Claude Code), a
+**Claude API key**, or **Hermes Agent** (ChatGPT, Grok, Gemini, … by plan login or API key), plus the
+model and thinking level. If the main choice fails, the fallback chain (default: ChatGPT plan → Grok
+plan → Gemini) takes over. Defaults come from `office/.env` (copy `office/.env.example`). Full setup:
+the main README, section 8. Self-check: `python3 office/test_server.py`.
 
 ## What you'll see
 

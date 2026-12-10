@@ -3,13 +3,16 @@
 A coordinated team of AI agents — **PM/Orchestrator, Architect, Designer, Developer,
 Reviewer, QA, and DevOps/Integrator** — that take a request from idea to a shippable change.
 
-The same role definitions run two ways:
+The same role definitions run three ways:
 
 1. **Claude Code** — as subagents + a `/devteam` command
-2. **CrewAI** — as an autonomous Python engine
+2. **Hermes Agent** — as skills (`devteam-<role>` + a `devteam` pipeline skill), so the team can
+   run on ChatGPT, Grok, Gemini and other models
+3. **CrewAI** — as an autonomous Python engine
 
-The office view can talk to real Claude using **your Claude subscription or your API key** — see
-[Use your own Claude](#8-use-your-own-claude-plan-or-api-key).
+The office view can talk to real models using **your own plans or API keys** (Claude, ChatGPT,
+Grok, Gemini, …), with automatic fallbacks — see
+[Use your own AI](#8-use-your-own-ai-claude-chatgpt-grok-gemini-plan-or-api-key).
 
 This document explains **how everything works** and **how to install and run it**.
 
@@ -36,6 +39,15 @@ Then pick how you want to run the team:
   **new** Claude Code session, type `/agents` to see the team, or run `/devteam …`. You can also
   just say *"use the reviewer subagent on these changes"* — roles dispatch via the Task tool.
 
+**Hermes Agent** — [install it](https://github.com/nousresearch/hermes-agent), sign in with
+`hermes model`, then in this repo:
+```bash
+hermes skills trust      # once: lets Hermes load the team's skills in .hermes/skills/
+hermes                   # then ask it to build something, or say "use the devteam skill"
+```
+Hermes reads `AGENTS.md` automatically. `python3 scripts/sync_harnesses.py --user` also installs
+the skills into `~/.hermes/skills/` so the team works from any project.
+
 **CrewAI (autonomous engine)** — needs Python 3.10–3.13 and an LLM API key:
 ```bash
 # macOS/Homebrew example; any Python 3.10–3.13 works
@@ -45,8 +57,8 @@ cd crew && ./.venv/bin/python -m pip install -e . && cp .env.example .env   # th
 ```
 
 **Office view (optional):** `python3 office/server.py`, then open http://localhost:8011/. To
-hook it up to your own Claude (plan or API key), see
-[Use your own Claude](#8-use-your-own-claude-plan-or-api-key).
+hook it up to your own Claude / ChatGPT / Grok / Gemini (plan or API key), see
+[Use your own AI](#8-use-your-own-ai-claude-chatgpt-grok-gemini-plan-or-api-key).
 
 Detailed instructions for each are below.
 
@@ -54,18 +66,19 @@ Detailed instructions for each are below.
 
 ## 1. The idea in one picture
 
-There is **one source of truth** — the role definitions in [`agents/`](agents/) — and two
-consumers that both read it. Roles never call each other directly; they coordinate through a
+There is **one source of truth** — the role definitions in [`agents/`](agents/) — and three
+consumers that all read it. Roles never call each other directly; they coordinate through a
 shared **blackboard** of files.
 
 ```
                          agents/*.md  (single source of truth)
                                  │
-                     ┌───────────┴───────────┐
-                     ▼                       ▼
-              .claude/agents/          crew/  (CrewAI)
-          + /devteam (Claude Code)     autonomous engine
-                     └───────────┬───────────┘
+          ┌──────────────────────┼──────────────────────┐
+          ▼                      ▼                      ▼
+   .claude/agents/        .hermes/skills/           crew/  (CrewAI)
+   + /devteam             (Hermes Agent: ChatGPT,   autonomous engine
+   (Claude Code)          Grok, Gemini, …)
+          └──────────────────────┼──────────────────────┘
                                  ▼
                     .devteam/  (shared blackboard)
           spec · tasks · architecture · design · implementation
@@ -82,7 +95,7 @@ request → PM ─┬─► Architect ─┐
 ```
 
 See [`workflow/SOP.md`](workflow/SOP.md) for the full pipeline, phases, and gates, and
-[`AGENTS.md`](AGENTS.md) for the operating manual that Claude Code reads.
+[`AGENTS.md`](AGENTS.md) for the operating manual that Claude Code and Hermes Agent read.
 
 ---
 
@@ -124,6 +137,7 @@ multi-agent dev frameworks (MetaGPT, ChatDev, waterfall).
 ### 4.1 Prerequisites
 - macOS (Apple Silicon) with [Homebrew](https://brew.sh).
 - For **Claude Code**: just open this folder — no install needed.
+- For **Hermes Agent**: install it and sign in with `hermes model` (see 5.2 and 8.2).
 - For the **CrewAI engine**: Python 3.13 (set up below) and an LLM API key.
 
 ### 4.2 Python (already done on this machine, documented for reproducibility)
@@ -207,7 +221,28 @@ Then:
 > Same‑named project‑level agents take precedence inside this repo, so behavior is identical
 > whether you're in the repo or elsewhere — no conflicts.
 
-### 5.2 CrewAI (autonomous)
+### 5.2 Hermes Agent
+
+Hermes runs the same team on other models (ChatGPT, Grok, Gemini, OpenRouter, …), by plan login
+or API key. Install it and sign in (see [8.2](#82-hermes-providers-other-models)), then in this repo:
+
+```bash
+hermes skills trust
+```
+```bash
+hermes
+```
+
+Hermes loads `AGENTS.md` (the operating manual) on its own. Ask it to build something, or say
+*"use the devteam skill to build a URL shortener"*. Each phase loads the matching role skill
+(`devteam-architect`, `devteam-developer`, …) from `.hermes/skills/devteam/`. Pick the model with
+`hermes model`, or per run with `hermes --provider <id> -m <model>`.
+
+**From any project:** `python3 scripts/sync_harnesses.py --user` also copies the skills into
+`~/.hermes/skills/devteam/` (when Hermes is installed), with the `devteam` skill pointing at this
+clone's `AGENTS.md` and `workflow/SOP.md`.
+
+### 5.3 CrewAI (autonomous)
 
 ```bash
 cd crew
@@ -231,7 +266,7 @@ Everything flows from `agents/`. To change a role, add one, or remove one:
    python3 scripts/sync_harnesses.py
    ```
 
-   This rewrites `.claude/agents/` and `.claude/skills/`. The CrewAI engine reads `agents/`
+   This rewrites `.claude/agents/`, `.claude/skills/` and `.hermes/skills/devteam/`. The CrewAI engine reads `agents/`
    directly, so it needs no regeneration. If you add a role, also add it to the handoff
    graph `DEPENDENCIES` in `crew/devteam/roles.py`.
 
@@ -244,32 +279,42 @@ agents/                 Canonical role definitions (SOURCE OF TRUTH)
 workflow/
   SOP.md                The pipeline every harness follows
   blackboard/           Templates for the shared coordination files
-AGENTS.md               Operating manual (Claude Code reads this)
+AGENTS.md               Operating manual (Claude Code and Hermes Agent read this)
 CLAUDE.md               Claude Code entry (imports AGENTS.md)
 .claude/
   agents/               Generated Claude Code subagents
   commands/devteam.md   /devteam slash command
+.hermes/skills/devteam/ Generated Hermes Agent skills (devteam-<role> + devteam pipeline skill)
+office/                 Office view + server.py (Claude plan / API key / Hermes, with fallbacks)
 crew/                   Autonomous CrewAI engine
   devteam/              roles.py (loader) · crew.py (builder) · main.py (CLI)
   pyproject.toml        Pins Python >=3.10,<3.14 (CrewAI constraint)
   .venv/                Python 3.13 virtualenv
 scripts/
-  sync_harnesses.py     Regenerates .claude from agents/
-                        (add --user to also install into ~/.claude for any project)
+  sync_harnesses.py     Regenerates .claude and .hermes from agents/
+                        (add --user to also install into ~/.claude and ~/.hermes for any project)
 ```
 
 ---
 
-## 8. Use your own Claude (plan or API key)
+## 8. Use your own AI: Claude, ChatGPT, Grok, Gemini (plan or API key)
 
-The office view can send your instructions to real Claude, two ways. Pick one in the chat dock's
-**Claude** dropdowns, or set the default in `office/.env`. Nothing is tied to the author's
-account: whoever runs it uses **their own** Claude.
+The office view can send your instructions to real models. Nothing is tied to the author's
+account: whoever runs it uses **their own** plans and keys. Pick in the chat dock's dropdowns, or
+set the defaults in `office/.env`.
 
-| Mode | Uses | Billing | Needs |
-|------|------|---------|-------|
-| **Subscription** (`subscription`) | Your Claude Pro/Max plan, through the Claude Code CLI (`claude -p`) | Your plan's usage limits | [Claude Code](https://claude.com/claude-code) installed and logged in |
-| **API key** (`api`) | The Anthropic API, through the official `anthropic` Python SDK | Per token, on your Console account | `ANTHROPIC_API_KEY` + `pip install anthropic` |
+| Mode | Models | Plan (subscription) | API key | Runs through |
+|------|--------|---------------------|---------|--------------|
+| `subscription` | Claude | Claude Pro / Max | — | Claude Code CLI (`claude -p`) |
+| `api` | Claude | — | `ANTHROPIC_API_KEY` | official `anthropic` Python SDK |
+| `hermes` | ChatGPT, Grok, Gemini, OpenRouter, Nous, DeepSeek, … | ChatGPT, SuperGrok / X Premium+, Google AI Ultra | each provider's key | [Hermes Agent](https://github.com/nousresearch/hermes-agent) (`hermes -z`) |
+
+**Fallbacks.** If the main choice fails (plan limit hit, not signed in, outage, refusal), the server
+tries the next entry in `OFFICE_FALLBACKS`, in order. The default chain is **ChatGPT plan → Grok
+plan → Gemini API key**. The feed shows which model answered and why the earlier ones failed.
+Untick **fall back to …** in the dock to turn it off for your browser.
+
+### 8.1 Claude models and thinking level
 
 **Models:** `claude-opus-5-5` (default) · `claude-sonnet-5-5` · `claude-haiku-5-5` · `claude-fable-5-2`
 (in subscription mode these map to the CLI aliases `opus` / `sonnet` / `haiku` / `fable`, which give
@@ -279,38 +324,80 @@ you the latest of that family your plan includes).
 deeper reasoning, slower replies, and more usage. In API mode it is sent as adaptive thinking +
 `output_config.effort`; in subscription mode as `claude --effort`.
 
-### 8.1 Set it up after downloading the ZIP (or cloning)
+### 8.2 Hermes providers (other models)
+
+Sign in once with Hermes, by plan or by key, then pick the provider in the dock or in
+`OFFICE_HERMES_PROVIDER` / `OFFICE_FALLBACKS`:
+
+| Provider id | What | Sign in (once) | Default model |
+|-------------|------|----------------|---------------|
+| `openai-codex` | ChatGPT / Codex **plan** | `hermes auth add openai-codex` | `gpt-6-sol` |
+| `openai-api` | OpenAI **API key** | `hermes config set OPENAI_API_KEY sk-...` | `gpt-6.2-sol` |
+| `xai-oauth` | Grok **plan** (SuperGrok / X Premium+) | `hermes auth add xai-oauth` | `grok-4.6` |
+| `xai` | Grok **API key** | `hermes config set XAI_API_KEY ...` | `grok-4.6` |
+| `gemini` | Gemini **API key** | `hermes config set GOOGLE_API_KEY ...` | `gemini-3.8-flash` |
+| `openrouter` | Any model via OpenRouter (key or login) | `hermes config set OPENROUTER_API_KEY ...` | `openai/gpt-5.5` |
+| `default` | Whatever you picked in `hermes model`: Gemini with a **Google AI Ultra** sign-in, Nous Portal, DeepSeek, … | `hermes model` | yours |
+
+- The dock's model box takes any model id the provider offers; leave it empty for the default above.
+- Gemini **plan** sign-in through Hermes needs Google AI Ultra (Hermes docs: Google AI Pro is not
+  eligible). Sign in with `hermes model` → *Sign in with Google*, then use the `default` provider.
+- If xAI reports a model as retired, run `hermes migrate xai` or pick another model in `hermes model`.
+- **Thinking level for Hermes** is Hermes' own setting: `hermes model` asks for it, or set
+  `agent.reasoning_effort` in `~/.hermes/config.yaml`. The dock's thinking dropdown applies to Claude.
+- Hermes also has its own fallback list (`hermes fallback add`), which applies inside each Hermes call.
+
+### 8.3 Set it up after downloading the ZIP (or cloning)
 
 1. Unzip / clone, then open a terminal in the folder.
 2. Create your config (git-ignored, so your key never gets committed):
    ```bash
    cp office/.env.example office/.env
    ```
-3. Pick **one** mode in `office/.env`:
-   - **Your subscription:** keep `CLAUDE_MODE=subscription`, install Claude Code, and log in once:
+3. Set up the ways you want to use (any or all):
+   - **Your Claude subscription:** keep `OFFICE_MODE=subscription`, install Claude Code, and log in once:
      ```bash
      claude        # then /login with your Claude Pro/Max account, then exit
      ```
-   - **Your API key:** set `CLAUDE_MODE=api` and `ANTHROPIC_API_KEY=sk-ant-...`
+   - **Your Claude API key:** set `OFFICE_MODE=api` and `ANTHROPIC_API_KEY=sk-ant-...`
      (create a key at https://console.anthropic.com/), then:
      ```bash
      python3 -m pip install anthropic
      ```
-4. Optionally set `CLAUDE_MODEL` and `CLAUDE_EFFORT`.
+   - **ChatGPT / Grok / Gemini (Hermes):** install Hermes Agent (official installer from its README):
+     ```bash
+     curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash
+     ```
+     Open a new terminal, then sign in to each provider you want (table in 8.2), for example:
+     ```bash
+     hermes auth add openai-codex
+     ```
+     ```bash
+     hermes auth add xai-oauth
+     ```
+     Set `OFFICE_MODE=hermes` to make it the main choice, or leave it as a fallback.
+4. Optionally set `OFFICE_CLAUDE_MODEL`, `OFFICE_EFFORT`, `OFFICE_HERMES_PROVIDER`,
+   `OFFICE_HERMES_MODEL` and `OFFICE_FALLBACKS` (see the comments in `office/.env.example`).
 5. Start the office server and open http://localhost:8011/:
    ```bash
    python3 office/server.py
    ```
-6. In the chat dock, the three dropdowns show **mode · model · thinking level**. Change them any
-   time: your choice is saved in the browser and overrides `office/.env`. Choose
-   **Claude: off** to go back to the pure simulation.
+6. In the chat dock, the dropdowns show **mode · Claude model · thinking level**; in Hermes mode a
+   second row shows **provider · model**. Your choice is saved in the browser and overrides
+   `office/.env`. Choose **AI off** to go back to the pure simulation.
 
-**Swapping plans:** to switch accounts, edit `office/.env` (new key / mode) and restart the server,
-or for subscription mode run `claude` → `/logout` → `/login` with the other account. In subscription
-mode the server removes `ANTHROPIC_API_KEY` from Claude Code's environment, so your plan is used
-even when a key is also set. The server listens on `127.0.0.1` only and never serves `.env`.
+**Swapping plans:** edit `office/.env` (new key / mode / fallbacks) and restart the server. For Claude
+subscription mode run `claude` → `/logout` → `/login` with the other account; for Hermes, sign in
+again with `hermes auth add <provider>` or `hermes model`. In Claude subscription mode the server
+removes `ANTHROPIC_API_KEY` from Claude Code's environment, so your plan is used even when a key is
+also set.
 
-> Opening `office/index.html` directly (without the server) still works, but Claude is off.
+**Safety:** the server listens on `127.0.0.1` only, never serves `.env`, and only answers requests
+from the office page itself, so other websites can't use your plans through your browser. The CLIs
+run in a temporary folder outside the repo, so a chat reply never starts the dev-team pipeline here.
+Check it with `python3 office/test_server.py`.
+
+> Opening `office/index.html` directly (without the server) still works, but replies are simulated.
 
 ## 9. Office view (local frontend)
 
@@ -348,7 +435,7 @@ It's a local **simulation** today, structured to later bind to the real `.devtea
 ## 10. Skills & external tools
 
 Roles pull in reusable skills, vendored in [`skills/`](skills/) and installed into `.claude/skills/`
-by `scripts/sync_harnesses.py`:
+and `.hermes/skills/devteam/` by `scripts/sync_harnesses.py`:
 
 - **ponytail** (minimal change, no over-engineering) — Developer, Architect, Reviewer
 - **systematic-debugging** (root-cause first) — Developer, Reviewer, QA
@@ -370,5 +457,7 @@ See [`skills/README.md`](skills/README.md) for the full catalog and per-harness 
 
 - **"CrewAI won't install on 3.14/3.15"** — expected. Use the 3.13 venv; that's why it exists.
 - **Changing default Python back** — remove the `brew shellenv` line from `~/.zprofile`.
-- **No API key?** `--plan` and all the Claude Code flows work without one; only the
-  autonomous CrewAI *run* needs a key.
+- **No API key?** `--plan` and all the Claude Code flows work without one, and Hermes can run on
+  plan logins (ChatGPT, Grok); only the autonomous CrewAI *run* needs a key.
+- **Office says "Hermes Agent not found"** — install Hermes and open a new terminal so `hermes`
+  is on your PATH, then restart `python3 office/server.py`.

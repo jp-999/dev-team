@@ -61,11 +61,16 @@
             <button id="chatSend" class="chatsend">Send</button>
           </div>
           <label class="chatprio"><input type="checkbox" id="chatPriority" /> priority · jump the queue</label>
-          <div class="chatrow claudecfg" id="claudeCfg" title="How the team reaches Claude (needs python3 office/server.py)">
-            <select id="claudeMode" class="chatsel" aria-label="Claude access"><option value="off">Claude off</option></select>
+          <div class="chatrow claudecfg" id="claudeCfg" title="How the team gets real replies (needs python3 office/server.py)">
+            <select id="claudeMode" class="chatsel" aria-label="AI access"><option value="off">AI off</option></select>
             <select id="claudeModel" class="chatsel" aria-label="Claude model"></select>
-            <select id="claudeEffort" class="chatsel" aria-label="Thinking level" title="Thinking level (effort)"></select>
+            <select id="claudeEffort" class="chatsel" aria-label="Claude thinking level" title="Claude thinking level (effort). Hermes uses its own agent.reasoning_effort setting."></select>
           </div>
+          <div class="chatrow claudecfg" id="hermesCfg" hidden>
+            <select id="hermesProvider" class="chatsel" aria-label="Hermes provider"></select>
+            <input id="hermesModel" class="chatinput" aria-label="Hermes model" placeholder="model (empty = provider default)" />
+          </div>
+          <label class="chatprio" id="fallbackRow" hidden><input type="checkbox" id="claudeFallback" checked /> <span id="fallbackText"></span></label>
         </div>
       </div>
       <aside class="side">

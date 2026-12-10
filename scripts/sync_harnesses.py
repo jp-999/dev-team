@@ -5,11 +5,14 @@ Single source of truth: agents/*.md (Claude Code subagent format + extra metadat
 This script generates:
   - .claude/agents/<name>.md   (Claude Code subagents)
   - .claude/skills/<name>/SKILL.md  (Claude Code skills)
+  - .hermes/skills/devteam/<name>/SKILL.md  (Hermes Agent: one devteam-<role> skill per role,
+    the shared skills, and a `devteam` skill that runs the pipeline)
 
 Pure standard library; runs on Python 3.9+.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -18,6 +21,7 @@ AGENTS_DIR = ROOT / "agents"
 CLAUDE_DIR = ROOT / ".claude" / "agents"
 SKILLS_DIR = ROOT / "skills"
 CLAUDE_SKILLS_DIR = ROOT / ".claude" / "skills"
+HERMES_SKILLS_DIR = ROOT / ".hermes" / "skills" / "devteam"  # Hermes layout: skills/<category>/<name>/SKILL.md
 
 CLAUDE_KEYS = ["name", "description", "tools", "model"]
 
@@ -67,6 +71,45 @@ def to_claude(meta, body):
     return "\n".join(out) + "\n\n" + body.rstrip() + "\n"
 
 
+def to_hermes(meta, body):
+    """A role as a Hermes Agent skill named devteam-<role>."""
+    name = _as_str(meta.get("name", ""))
+    return (
+        "---\n"
+        "name: devteam-{name}\n"
+        'description: "{desc}"\n'
+        "---\n\n"
+        "# Role: {profile} (`{name}`)\n\n"
+        "> Generated from `agents/{name}.md`. Do not edit here — edit the canonical file.\n\n"
+    ).format(
+        name=name,
+        desc=_as_str(meta.get("description", "")).replace('"', "'"),
+        profile=_as_str(meta.get("profile", name)),
+    ) + body.rstrip() + "\n"
+
+
+def hermes_orchestrator(root=""):
+    """The Hermes counterpart of the /devteam command. root="" for repo-relative paths."""
+    return (
+        "---\n"
+        "name: devteam\n"
+        'description: "Run the AI dev team pipeline (PM, architect, designer, developer, reviewer, QA, '
+        'integrator) on a build, fix, or design request."\n'
+        "---\n\n"
+        "Act as the **orchestrator-pm** of the AI dev team.\n\n"
+        "Read the operating manual and pipeline first:\n"
+        "- {root}AGENTS.md\n"
+        "- {root}workflow/SOP.md\n"
+        "- {root}workflow/blackboard/chapters.md  (squads x chapters matrix)\n\n"
+        "Seed a `.devteam/` blackboard from {root}workflow/blackboard/ if absent. For each phase, load "
+        "the matching role skill (devteam-architect, devteam-designer, devteam-developer, "
+        "devteam-reviewer, devteam-qa, devteam-integrator) or delegate a subagent with it, passing "
+        "only the relevant blackboard files as context. Enforce the gates, loop review/QA failures "
+        "back to the developer (max 3 rounds, then escalate), keep state.json + log.md current, and "
+        "stop at the merge gate with a report of what shipped and any open assumptions.\n"
+    ).format(root=root)
+
+
 def install_user():
     """Install the generated agents, skills, and a /devteam command into ~/.claude (user scope),
     so Claude Code can use the whole team from any project. Run after the project sync."""
@@ -109,6 +152,22 @@ def install_user():
     for p in out:
         print("  {}".format(p))
 
+    # Hermes Agent, if installed: same skills, with the pipeline skill pointing at this clone.
+    hermes_home = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
+    if not hermes_home.is_dir():
+        return
+    dest_root = hermes_home / "skills" / "devteam"
+    out = []
+    for f in sorted(HERMES_SKILLS_DIR.glob("*/SKILL.md")):
+        text = hermes_orchestrator(str(ROOT) + "/") if f.parent.name == "devteam" else f.read_text(encoding="utf-8")
+        dest = dest_root / f.parent.name / "SKILL.md"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text, encoding="utf-8")
+        out.append(dest)
+    print("Installed to {} (Hermes Agent):".format(dest_root))
+    for p in out:
+        print("  {}".format(p))
+
 
 def main():
     if not AGENTS_DIR.is_dir():
@@ -130,8 +189,18 @@ def main():
         claude_path.write_text(to_claude(meta, body), encoding="utf-8")
         written.append(claude_path)
 
+        hermes_path = HERMES_SKILLS_DIR / "devteam-{}".format(name) / "SKILL.md"
+        hermes_path.parent.mkdir(parents=True, exist_ok=True)
+        hermes_path.write_text(to_hermes(meta, body), encoding="utf-8")
+        written.append(hermes_path)
 
-    # Skills: install canonical skills/<name>/SKILL.md into Claude Code's skills dir.
+    orch_path = HERMES_SKILLS_DIR / "devteam" / "SKILL.md"
+    orch_path.parent.mkdir(parents=True, exist_ok=True)
+    orch_path.write_text(hermes_orchestrator(), encoding="utf-8")
+    written.append(orch_path)
+
+
+    # Skills: install canonical skills/<name>/SKILL.md into Claude Code's and Hermes' skills dirs.
     skill_count = 0
     if SKILLS_DIR.is_dir():
         for skill in sorted(SKILLS_DIR.glob("*/SKILL.md")):
@@ -140,6 +209,10 @@ def main():
             dest = dest_dir / "SKILL.md"
             dest.write_text(skill.read_text(encoding="utf-8"), encoding="utf-8")
             written.append(dest)
+            hermes_dest = HERMES_SKILLS_DIR / skill.parent.name / "SKILL.md"
+            hermes_dest.parent.mkdir(parents=True, exist_ok=True)
+            hermes_dest.write_text(skill.read_text(encoding="utf-8"), encoding="utf-8")
+            written.append(hermes_dest)
             skill_count += 1
 
     print("Synced {} role(s) + {} skill(s) -> {} files".format(len(role_files), skill_count, len(written)))
