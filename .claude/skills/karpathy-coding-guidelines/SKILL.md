@@ -4,6 +4,7 @@ description: Behavioral guidelines to reduce common LLM coding mistakes — thin
 license: MIT
 source: https://github.com/multica-ai/andrej-karpathy-skills
 ---
+<!-- devteam:generated from skills/karpathy-coding-guidelines/SKILL.md by scripts/sync_harnesses.py; edit skills/karpathy-coding-guidelines/SKILL.md, not this file -->
 
 > Vendored from [multica-ai/andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills).
 > Derived from Andrej Karpathy's observations on LLM coding pitfalls. Used by all build/quality roles.

@@ -1,10 +1,13 @@
-# Task plan — owner: orchestrator-pm
+# Task plan. Only orchestrator-pm writes this file (the engine does in CrewAI runs).
 # status: todo | in_progress | done | blocked
-# owner: one of orchestrator-pm | architect | designer | developer | reviewer | qa | integrator
-# key: stable ticket id (DT-###) used across log.md, mailbox.md, and approvals.md for a full trace
+# owner: orchestrator-pm | architect | designer | developer | reviewer | qa | integrator
+# key: DT-### ticket key, issued from state.json ticket_seq; used in log.md and approvals.md
+# acs (developer tasks): the spec.md AC ids this task delivers; every AC is in exactly one developer task
+# round (developer tasks): 0 = not started; the PM sets 1 at the first dispatch and adds 1 per fix round
+# Review is not a task: the PM dispatches the reviewer after every developer task; a developer task is
+# done only when its latest review verdict is APPROVED. Template tasks are examples to replace.
 
 project: "<project name>"
-revision: 0
 
 tasks:
   - id: T1
@@ -21,25 +24,29 @@ tasks:
     status: todo
   - id: T3
     key: DT-103
-    title: "Implement the feature"
+    title: "AC1 end-to-end"
     owner: developer
+    acs: [AC1]
+    round: 0
     depends_on: [T1, T2]
     status: todo
   - id: T4
     key: DT-104
-    title: "Review the implementation"
-    owner: reviewer
+    title: "AC2 end-to-end"
+    owner: developer
+    acs: [AC2]
+    round: 0
     depends_on: [T3]
     status: todo
   - id: T5
     key: DT-105
-    title: "Test against acceptance criteria"
+    title: "Acceptance tests for every AC"
     owner: qa
     depends_on: [T4]
     status: todo
   - id: T6
     key: DT-106
-    title: "Build, integrate, prepare delivery"
+    title: "Clean-checkout verify, smoke test, delivery notes"
     owner: integrator
     depends_on: [T5]
     status: todo

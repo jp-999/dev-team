@@ -1,20 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- launchd job: run the Upskilling (L&D) cycle every 12 hours. Machine-specific paths.
-     Install:  cp scripts/com.devteam.upskill.plist ~/Library/LaunchAgents/
-               launchctl unload ~/Library/LaunchAgents/com.devteam.upskill.plist 2>/dev/null
-               launchctl load -w ~/Library/LaunchAgents/com.devteam.upskill.plist -->
+<!-- launchd template for the upskilling cycle (scripts/upskill.py) at 09:00 and 21:00.
+     Install from the repo root:
+     sed -e "s#__ROOT__#$PWD#g" -e "s#__HOME__#$HOME#g" scripts/com.devteam.upskill.plist > ~/Library/LaunchAgents/com.devteam.upskill.plist && { launchctl bootout gui/$(id -u)/com.devteam.upskill 2>/dev/null; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.devteam.upskill.plist; } -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.devteam.upskill</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/opt/homebrew/bin/python3.13</string>
-    <string>/Users/jayanth.peddi/dev team/scripts/upskill.py</string>
+    <string>/usr/bin/env</string>
+    <string>python3</string>
+    <string>__ROOT__/scripts/upskill.py</string>
   </array>
-  <key>StartInterval</key><integer>43200</integer>
-  <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>/Users/jayanth.peddi/dev team/upskilling/launchd.out.log</string>
-  <key>StandardErrorPath</key><string>/Users/jayanth.peddi/dev team/upskilling/launchd.err.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>__HOME__/.local/bin:__HOME__/.claude/local:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Hour</key><integer>21</integer><key>Minute</key><integer>0</integer></dict>
+  </array>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/devteam-upskill.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/devteam-upskill.log</string>
 </dict>
 </plist>

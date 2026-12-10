@@ -4,6 +4,7 @@ description: Four-phase debugging methodology with root cause analysis. Use when
 license: MIT
 source: https://github.com/ChrisWiles/claude-code-showcase
 ---
+<!-- devteam:generated from skills/systematic-debugging/SKILL.md by scripts/sync_harnesses.py; edit skills/systematic-debugging/SKILL.md, not this file -->
 
 > Vendored from [ChrisWiles/claude-code-showcase](https://github.com/ChrisWiles/claude-code-showcase) .
 > Used by the Developer, Reviewer, and QA roles. (The superpowers plugin ships a similar skill;

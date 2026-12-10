@@ -11,6 +11,8 @@ Run:  python3 office/server.py   then open http://localhost:8011/
 """
 from __future__ import annotations
 
+import atexit
+import importlib.util
 import json
 import os
 import re
@@ -44,8 +46,10 @@ HERMES_PROVIDERS = {
 DEFAULT_FALLBACKS = "hermes:openai-codex:gpt-6-sol,hermes:xai-oauth:grok-4.6,hermes:gemini:gemini-3.8-flash"
 # Provider/model ids end up on a command line: no spaces, and no leading "-" that could pass for a flag.
 SAFE_ID = re.compile(r"^[A-Za-z0-9][\w.:/@-]{0,99}$")
-# Run the CLIs outside the repo so a chat reply doesn't load AGENTS.md/CLAUDE.md and start the whole pipeline.
-NEUTRAL_DIR = tempfile.gettempdir()
+# Run the CLIs in a fresh private (0700) folder outside the repo: a reply must not load AGENTS.md/CLAUDE.md and
+# start the whole pipeline, nor a .claude/settings.json another local user planted in a shared /tmp.
+NEUTRAL_DIR = tempfile.mkdtemp(prefix="devteam-office-")
+atexit.register(shutil.rmtree, NEUTRAL_DIR, True)  # True: ignore_errors
 TIMEOUT = 300
 
 
@@ -131,7 +135,10 @@ def ask_subscription(prompt: str, model: str, effort: str) -> str:
     env = dict(os.environ)
     # Without this, Claude Code would bill the API key instead of your subscription.
     env.pop("ANTHROPIC_API_KEY", None)
-    return run_cli([exe, "-p", "--model", CLI_ALIAS[model], "--effort", effort, "--output-format", "text"],
+    # Text only: --safe-mode loads no CLAUDE.md (not even from parent folders like /tmp), hooks, plugins, skills or
+    # MCP (plan auth still works); --tools "" disables every tool; --no-session-persistence saves no transcript.
+    return run_cli([exe, "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+                    "--model", CLI_ALIAS[model], "--effort", effort, "--output-format", "text"],
                    "claude", input=prompt, env=env)
 
 
@@ -141,7 +148,8 @@ def ask_api(prompt: str, model: str, effort: str) -> str:
     try:
         import anthropic
     except ImportError:
-        raise RuntimeError("API mode needs the SDK: python3 -m pip install anthropic")
+        raise RuntimeError("API mode needs the SDK: python3 -m venv .venv && .venv/bin/python -m pip install anthropic,"
+                           " then run .venv/bin/python office/server.py")
     client = anthropic.Anthropic()
     kwargs = dict(
         model=model,
@@ -194,7 +202,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(data)
 
     def _from_this_page(self) -> bool:
-        """Only the office page itself may spend your plan or keys: blocks other websites (CSRF) and DNS rebinding."""
+        """Blocks other websites (CSRF) and DNS rebinding. Local programs that send no Origin still get in (see README)."""
         host = self.headers.get("Host") or ""
         origin = self.headers.get("Origin")
         return urlsplit("//" + host).hostname in ("localhost", "127.0.0.1") and (origin is None or urlsplit(origin).netloc == host)
@@ -205,7 +213,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "defaults": defaults(), "modes": MODES, "models": MODELS, "efforts": EFFORTS,
                 "hermes_providers": {k: {"label": v[0], "model": v[1]} for k, v in HERMES_PROVIDERS.items()},
                 "fallbacks": [short(r) for r in fallbacks()],
-                "api_key_set": bool(os.getenv("ANTHROPIC_API_KEY")),
+                "api_key_set": bool(os.getenv("ANTHROPIC_API_KEY")), "api_sdk": importlib.util.find_spec("anthropic") is not None,
                 "cli_found": bool(shutil.which("claude")), "hermes_found": bool(shutil.which("hermes")),
             })
         name = Path(self.translate_path(self.path)).name

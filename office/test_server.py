@@ -16,7 +16,7 @@ from pathlib import Path
 
 BIN = Path(tempfile.mkdtemp())
 STUBS = {
-    "claude": '#!/bin/sh\necho "Not logged in" >&2\nexit 1\n',
+    "claude": '#!/bin/sh\necho "Not logged in ($*)" >&2\nexit 1\n',
     # ChatGPT plan is "rate limited"; any other provider answers with the args it got.
     "hermes": '#!/bin/sh\ncase "$*" in *openai-codex*) echo "429 rate limited" >&2; exit 2;; esac\necho "reply: $*"\n',
 }
@@ -24,7 +24,7 @@ for name, body in STUBS.items():
     (BIN / name).write_text(body)
     (BIN / name).chmod(stat.S_IRWXU)
 os.environ["PATH"] = str(BIN) + os.pathsep + os.environ["PATH"]
-os.environ.pop("ANTHROPIC_API_KEY", None)
+os.environ["ANTHROPIC_API_KEY"] = ""  # empty, not unset: server.load_env (setdefault) would refill it from office/.env
 for k in [k for k in os.environ if k.startswith("OFFICE_")]:
     del os.environ[k]
 # Set every office setting, so a developer's office/.env can't change the outcome.
@@ -78,7 +78,10 @@ class ServerTest(unittest.TestCase):
     def test_no_fallback_reports_error(self):
         status, res = self.post({"prompt": "You are Ana. Hi", "mode": "subscription", "fallback": False})
         self.assertEqual(status, 502)
-        self.assertIn("Not logged in", res["error"])
+        self.assertIn("Not logged in (-p --safe-mode --tools  --strict-mcp-config --no-session-persistence --model opus",
+                      res["error"])
+        self.assertNotEqual(server.NEUTRAL_DIR, tempfile.gettempdir())  # never the shared /tmp
+        self.assertEqual(stat.S_IMODE(os.stat(server.NEUTRAL_DIR).st_mode), 0o700)
 
     def test_hermes_default_provider_passes_no_flags(self):
         status, res = self.post({"prompt": "You are Ana. Hi", "mode": "hermes", "provider": "default", "fallback": False})

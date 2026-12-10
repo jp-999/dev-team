@@ -7,19 +7,32 @@
   "use strict";
 
   const TILE = 16, GRID_W = 56, GRID_H = 36, LOGW = GRID_W * TILE, LOGH = GRID_H * TILE;
-  const S_INTERNAL = 2, MIN_PER_SEC = 3;
+  const MIN_PER_SEC = 3;
 
   const $ = (id) => document.getElementById(id);
   const rand = (a, b) => a + Math.random() * (b - a);
   const randint = (a, b) => Math.floor(rand(a, b + 1));
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // every variable string is escaped once, where it meets innerHTML
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  // DOM writes only on change, editing the text node in place so no node is re-created
+  const setText = (el, t) => { t = String(t); const n = el.firstChild; if (n && n.nodeType === 3 && !n.nextSibling) { if (n.data !== t) n.data = t; } else if (el.textContent !== t) el.textContent = t; };
+  const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };
+  const clip = (t, n) => t.length > n ? t.slice(0, n - 1) + "…" : t;
+  const md = (h) => h.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");  // on escaped text only
   const first = (n) => n.split(" ")[0];
   const initials = (n) => n.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
-  const colorOf = (role) => TRACK_COLORS[(ROLES[role] || {}).track] || "#8891a5";
+  const colorOf = (role) => (CHAPTERS[ROLE_CHAPTER[role]] || {}).color || "#8891a5";
+  // dark or white initials, whichever keeps 4.5:1 on that avatar colour (relative luminance split)
+  const inkOn = (hex) => { const l = [1, 3, 5].map((i) => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }); return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2] > 0.18 ? "#0b0d10" : "#fff"; };
+  const who = (p) => '<span class="who" data-id="' + p.id + '" style="--c:' + colorOf(p.role) + '">' + esc(first(p.name)) + "</span>";
   const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = randint(0, i);[a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
-  const TEAM_COLORS = { leadership: "#64748b", atlas: "#3b82f6", nova: "#a855f7", orion: "#ef7a3b", platform: "#10b981", upskilling: "#14b8a6" };
+  const TEAM_COLORS = { leadership: "#64748b", atlas: "#db2777", nova: "#65a30d", orion: "#dc2626", platform: "#f59e0b", upskilling: "#14b8a6" };
+  // one status palette for pill dots, roster dots and stat chips (mirrors the --st-* tokens in styles.css)
+  const ST_COLORS = { work: "#5db0ff", review: "#b48cff", test: "#ff8fc2", meet: "#f6b24a", break: "#949eaf" };
 
   // Rooms are walled (perimeter walls with carved doorways). (tx,ty,tw,th) = interior floor.
   const ROOMS_DEF = [
@@ -33,7 +46,6 @@
     { id: "upskilling", team: "upskilling", kind: "team", label: "UPSKILLING · L&D", tx: 37, ty: 23, tw: 18, th: 12 },
   ];
   const roomById = (id) => ROOMS_DEF.find((r) => r.id === id);
-  const MEETING_ROOM = { standup: null, design: "allhands", arch: "allhands", council: "leadership", lunch: "cafeteria" };
   const DOORS = [
     { x: 14, y: 5 }, { x: 14, y: 6 }, { x: 31, y: 5 }, { x: 31, y: 6 },
     { x: 27, y: 16 }, { x: 27, y: 17 }, { x: 17, y: 28 }, { x: 17, y: 29 }, { x: 36, y: 28 }, { x: 36, y: 29 },
@@ -63,24 +75,49 @@
     compliance: ["auditing for policy", "updating the checklist", "reviewing a license"],
   };
   const fillAct = (t) => t.replace("{file}", pick(FILES)).replace("{f}", pick(FEATURES)).replace("{n}", randint(120, 980));
+  const MEETING_SHORT = { standup: "stand-up", council: "council", design: "design review", arch: "arch sync", upskill: "research", lunch: "lunch" };
 
   // ---------- canvas ----------
-  const canvas = $("floor"), ctx = canvas.getContext("2d");
+  const canvas = $("floor"), bg = document.createElement("canvas");  // bg caches the static layers
+  let ctx = canvas.getContext("2d"), bgKey = "";
+  const STACKED = matchMedia("(max-width: 899px), (max-height: 539px)");
   function fit() {
-    canvas.width = LOGW * S_INTERNAL; canvas.height = LOGH * S_INTERNAL;
-    ctx.setTransform(S_INTERNAL, 0, 0, S_INTERNAL, 0, 0); ctx.imageSmoothingEnabled = false;
-    const stage = $("stage"), sw = stage.clientWidth || LOGW, sh = stage.clientHeight || LOGH;
-    const scale = Math.min(sw / LOGW, sh / LOGH);
-    canvas.style.width = Math.max(1, Math.floor(LOGW * scale)) + "px";
-    canvas.style.height = Math.max(1, Math.floor(LOGH * scale)) + "px";
+    const wrap = $("floorwrap"), dpr = window.devicePixelRatio || 1;
+    const sw = wrap.clientWidth || LOGW, sh = wrap.clientHeight || LOGH;
+    // k = device px per logical px, snapped so one tile is a whole number of device px (no seams, no resampling)
+    const k = clamp(Math.floor((STACKED.matches ? sw / LOGW : Math.min(sw / LOGW, sh / LOGH)) * dpr * TILE) / TILE, 1 / TILE, 4);
+    if (k === S.k && k / dpr === S.cssScale) return;  // re-assigning canvas.width would clear it for nothing
+    canvas.width = LOGW * k; canvas.height = LOGH * k;
+    canvas.style.width = canvas.width / dpr + "px"; canvas.style.height = canvas.height / dpr + "px";
+    S.k = k; S.cssScale = k / dpr;
+    if (S.people.length) render();  // a resized canvas stays blank until the next frame
+  }
+  function viewXform() {  // whole-tile device scale and whole-pixel offset, shared by render, paintStatic and toLogical
+    const v = S.view, s = Math.round(S.k * v.z * TILE) / TILE;
+    return { s: s, tx: Math.round(LOGW * S.k / 2 - v.cx * s), ty: Math.round(LOGH * S.k / 2 - v.cy * s) };
+  }
+  function setZoom(z, ax = S.view.cx, ay = S.view.cy) {  // keeps logical point (ax, ay) under the same screen spot
+    const v = S.view, nz = clamp(Math.round(z * 1e4) / 1e4, 1, 4), hw = LOGW / 2 / nz, hh = LOGH / 2 / nz;
+    v.cx = clamp(ax - (ax - v.cx) * v.z / nz, hw, LOGW - hw); v.cy = clamp(ay - (ay - v.cy) * v.z / nz, hh, LOGH - hh); v.z = nz;
+    canvas.classList.toggle("zoomed", nz > 1);
+  }
+  const zoomBy = (f, ax, ay) => setZoom(S.view.z * f, ax, ay);
+  const fitFloor = () => setZoom(1);
+  function fitRoom(rm) { S.view.cx = (rm.tx + rm.tw / 2) * TILE; S.view.cy = (rm.ty + rm.th / 2) * TILE; setZoom(Math.min(LOGW / (rm.tw * TILE + 32), LOGH / (rm.th * TILE + 32))); }
+  function focusPersonOnFloor(p) {  // pans a zoomed floor to p unless p is already well inside the view
+    const v = S.view;
+    if (!p || v.z === 1 || (Math.abs(p.x - v.cx) < LOGW / 2 / v.z - 32 && Math.abs(p.y - v.cy) < LOGH / 2 / v.z - 32)) return;
+    v.cx = p.x; v.cy = p.y; setZoom(v.z);
   }
 
   // ---------- state ----------
   const S = {
-    people: [], byId: {}, wall: null, lights: [], auto: true, speed: 2, simMin: 9 * 60, day: 1, shippedToday: 0,
+    people: [], byId: {}, wall: null, lights: [], auto: true, speed: 2, simMin: 9 * 60, day: 1,
     filter: "all", chapterFilter: "all", selected: null, selectedKind: null, hover: null, time: 0,
-    meetings: [], talks: [], envelopes: [], ticketSeq: 100, approvals: 0, skillsAdopted: 0,
-    chatQueue: [], deliverTimer: 0,
+    meetings: [], talks: [], envelopes: [], ticketSeq: 100, skillsAdopted: 0,
+    chatQueue: [], pending: [],  // pending = council decisions awaiting your sign-off, { outcome, left } in sim-minutes
+    k: 0, cssScale: 1, view: { z: 1, cx: LOGW / 2, cy: LOGH / 2 }, mouse: null, locate: null, dayFade: 0,
+    today: { shipped: 0, decisions: 0, improvements: 0, requests: 0 },
     nextStandup: 9 * 60 + 25, nextReview: 9 * 60 + 80, nextDecision: 9 * 60 + 140, nextChapter: 9 * 60 + 55, nextUpskill: 9 * 60 + 30, lunchDone: false, standupIdx: 0, chapterIdx: 0,
   };
 
@@ -91,19 +128,24 @@
     p.rate = (0.5 + p.years / 24) * rand(0.8, 1.3); p.status = "starting"; p.startTimer = rand(2, 4.5);
     p.ticket = "DT-" + (++S.ticketSeq); p.activity = fillAct(pick(ACTIVITIES[p.role] || ["working"])); p.actTimer = rand(4, 8);
   }
-  const statusWord = (p) => p.walking ? ("heading to " + (p.destLabel || "desk")) : p.status === "working" ? p.activity : (STATUS_WORDS[p.status] || "working");
-  function statusKindClass(p) {
-    if (p.status === "meeting") return "s-meeting"; if (p.status === "break") return "s-break";
-    if (p.role === "reviewer") return "s-review"; if (p.role === "qa" || p.role === "qa_lead") return "s-testing";
-    return "s-working";
+  const statusKind = (p) => p.status === "break" || p.pendingStatus === "break" ? "break" : p.busy || p.status === "meeting" ? "meet"
+    : p.role === "reviewer" ? "review" : p.role === "qa" || p.role === "qa_lead" ? "test" : "work";
+  const meetingOf = (p) => S.meetings.find((m) => m.people.includes(p));
+  const meetingName = (m) => m.kind === "chapter" ? CHAPTERS[m.key].label.toLowerCase() + " sync" : MEETING_SHORT[m.kind];
+  function statusWord(p) {  // shared by pills, the hover card, the roster and the cards
+    const m = p.busy && meetingOf(p);
+    if (m) return (p.walking ? "heading to " : "") + meetingName(m);
+    if (p.walking) return "heading to desk";
+    if (p.talkWith && p.status === "messaging") return "→ " + first(p.talkWith.name);
+    if (p.talkWith && p.status === "awaiting") return "note from " + first(p.talkWith.name);
+    return p.status === "working" ? p.activity : STATUS_WORDS[p.status] || "working";
   }
-  const roleVerb = (role) => (ACTIVITIES[role] ? "working" : "working");
 
   // ---------- build ----------
-  function placeDesks(area, n) {
+  function placeDesks(area, n) {  // whole-px columns; max = the widest pill text that still leaves a gap to the next desk
     const cols = Math.min(n, Math.max(2, Math.round(area.w / 4))), rows = Math.ceil(n / cols);
     const stepX = area.w / cols, stepY = area.h / rows, out = [];
-    for (let i = 0; i < n; i++) { const c = i % cols, rr = Math.floor(i / cols); out.push({ tx: Math.round(area.x + stepX * (c + 0.5) - 1), ty: Math.round(area.y + stepY * rr + 0.5) }); }
+    for (let i = 0; i < n; i++) { const c = i % cols, rr = Math.floor(i / cols); out.push({ px: Math.round((area.x + stepX * (c + 0.5)) * TILE) - 14, ty: Math.round(area.y + stepY * rr), max: Math.floor(stepX * TILE) - 15 }); }
     return out;
   }
   function buildWalls() {
@@ -128,83 +170,73 @@
       const slots = placeDesks(area, members.length);
       members.forEach((person, i) => {
         const s = slots[i] || slots[slots.length - 1];
-        const hx = s.tx * TILE + 15, hy = s.ty * TILE + 30, idx = PEOPLE.indexOf(person);
+        const hx = s.px + 13, hy = s.ty * TILE + 30, idx = PEOPLE.indexOf(person);
         const p = Object.assign({}, person, {
-          deskX: s.tx * TILE + 2, deskY: s.ty * TILE + 7, x: hx, y: hy, hx: hx, hy: hy,
-          path: [], pendingStatus: "working", destLabel: "desk", walking: false, facing: "up", busy: false, bob: 0, phase: rand(0, 6.28),
+          deskX: s.px, deskY: s.ty * TILE + 7, x: hx, y: hy, hx: hx, hy: hy, pillMax: s.max, flash: 0, talkWith: null, req: null, inbox: [], awaitingReply: false,
+          path: [], pendingStatus: "working", walking: false, facing: "up", busy: false, bob: 0, phase: rand(0, 6.28),
           skin: SKIN_TONES[idx % SKIN_TONES.length], hair: HAIR_COLORS[idx % HAIR_COLORS.length], hairStyle: idx % 6, shirt: colorOf(person.role), speed: rand(42, 62),
           chapter: ROLE_CHAPTER[person.role] || "product",
         });
         assignTask(p); S.people.push(p); S.byId[p.id] = p;
       });
     });
-    canvas.addEventListener("click", onClick);
-    canvas.addEventListener("mousemove", onHover);
-    canvas.addEventListener("mouseleave", () => { S.hover = null; });
-    buildLegend(); buildChatTargets(); fit(); renderInspector();
   }
-  function buildLegend() {
-    const squads = ROOMS_DEF.filter((r) => r.team).map((z) => '<span class="li"><span class="sw" style="background:' + TEAM_COLORS[z.team] + '"></span>' + TEAMS[z.team].name + "</span>").join("");
-    const chaps = Object.keys(CHAPTERS).map((k) => '<span class="li"><span class="sw" style="background:' + CHAPTERS[k].color + ';border-radius:50%"></span>' + CHAPTERS[k].label + "</span>").join("");
-    $("legend").innerHTML = '<div class="lgrp">squads · rooms</div>' + squads + '<div class="lgrp">chapters · craft</div>' + chaps;
+  function buildLegend() {  // "Platform" is both a squad and a chapter, so both get a qualifier
+    const li = (c, t, cls) => '<span class="li"><i class="sw' + cls + '" style="background:' + c + '"></i>' + esc(t) + "</span>";
+    $("legend").innerHTML = '<div class="lrow"><span class="lgrp">Squads · rooms</span>' + Object.keys(TEAMS).map((t) => li(TEAM_COLORS[t], t === "platform" ? "Platform squad" : TEAMS[t].name, " room")).join("") + "</div>" +
+      '<div class="lrow"><span class="lgrp">Chapters · shirts</span>' + Object.keys(CHAPTERS).map((k) => li(CHAPTERS[k].color, k === "platform" ? "Platform chapter" : CHAPTERS[k].label, "")).join("") + "</div>";
   }
 
   // ---------- draw primitives ----------
   const r = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
   function roundRect(x, y, w, h, rad) { ctx.beginPath(); ctx.moveTo(x + rad, y); ctx.arcTo(x + w, y, x + w, y + h, rad); ctx.arcTo(x + w, y + h, x, y + h, rad); ctx.arcTo(x, y + h, x, y, rad); ctx.arcTo(x, y, x + w, y, rad); ctx.closePath(); }
   function disc(x, y, rad, c) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, rad, 0, 7); ctx.fill(); }
-  function pill(x, y, text, bg, fg, size) { ctx.font = (size || 5) + "px ui-monospace, monospace"; const w = ctx.measureText(text).width + 6; ctx.fillStyle = bg; roundRect(x, y, w, (size || 5) + 4, 2); ctx.fill(); ctx.fillStyle = fg; ctx.fillText(text, x + 3, y + (size || 5) + 1.5); return w; }
+  function ring(x, y, rx, ry, c, lw) { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, 7); ctx.strokeStyle = c; ctx.lineWidth = lw; ctx.stroke(); }
   const isWall = (x, y) => S.wall[y] && S.wall[y][x];
   function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")"; }
 
   function drawFloor() {
     for (let ty = 0; ty < GRID_H; ty++) for (let tx = 0; tx < GRID_W; tx++) {
       if (isWall(tx, ty)) continue;
-      r(tx * TILE, ty * TILE, TILE, TILE, (tx + ty) % 2 === 0 ? "#5e7d66" : "#63816a");
-      ctx.fillStyle = "rgba(0,0,0,.05)"; ctx.fillRect(tx * TILE, ty * TILE, TILE, 1); ctx.fillRect(tx * TILE, ty * TILE, 1, TILE);
+      r(tx * TILE, ty * TILE, TILE, TILE, (tx + ty) % 2 === 0 ? "#545c66" : "#58606a");
+      ctx.fillStyle = "rgba(0,0,0,.06)"; ctx.fillRect(tx * TILE, ty * TILE, TILE, 1); ctx.fillRect(tx * TILE, ty * TILE, 1, TILE);
     }
-    // team-tinted rugs + room floor tint
+    // neutral carpet; each squad room carries its squad colour, the cafeteria a warm floor
     ROOMS_DEF.forEach((rm) => {
-      if (rm.team) { ctx.fillStyle = hexA(TEAM_COLORS[rm.team], 0.06); ctx.fillRect(rm.tx * TILE, rm.ty * TILE, rm.tw * TILE, rm.th * TILE); }
-      if (rm.kind === "cafeteria") { ctx.fillStyle = "rgba(150,128,74,.1)"; ctx.fillRect(rm.tx * TILE, rm.ty * TILE, rm.tw * TILE, rm.th * TILE); }
+      if (rm.team) { ctx.fillStyle = hexA(TEAM_COLORS[rm.team], 0.13); ctx.fillRect(rm.tx * TILE, rm.ty * TILE, rm.tw * TILE, rm.th * TILE); }
+      if (rm.kind === "cafeteria") { ctx.fillStyle = "rgba(170,128,74,.22)"; ctx.fillRect(rm.tx * TILE, rm.ty * TILE, rm.tw * TILE, rm.th * TILE); }
     });
   }
   function drawLights() {
     ctx.save(); ctx.globalCompositeOperation = "lighter";
-    S.lights.forEach((l) => { const g = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, l.rad); g.addColorStop(0, "rgba(255,240,208," + (0.1 + 0.12 * (S.glowBoost || 0)).toFixed(3) + ")"); g.addColorStop(1, "rgba(255,240,208,0)"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(l.x, l.y, l.rad, 0, 7); ctx.fill(); });
+    S.lights.forEach((l) => { const g = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, l.rad); g.addColorStop(0, "rgba(255,240,208,0.08)"); g.addColorStop(1, "rgba(255,240,208,0)"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(l.x, l.y, l.rad, 0, 7); ctx.fill(); });
     ctx.restore();
-    S.lights.forEach((l) => { r(l.x - 5, l.y - 9, 10, 3, "#fdf3d2"); ctx.fillStyle = "rgba(253,243,210,.5)"; ctx.fillRect(l.x - 6, l.y - 9.5, 12, 4); });
   }
   function drawWalls() {
     for (let ty = 0; ty < GRID_H; ty++) for (let tx = 0; tx < GRID_W; tx++) {
       if (!isWall(tx, ty)) continue;
-      const x = tx * TILE, y = ty * TILE, frontFacing = !isWall(tx, ty + 1);
+      const x = tx * TILE, y = ty * TILE;
       r(x, y, TILE, TILE, "#2f343d");
-      r(x, y, TILE, 3, "#c7bda4"); r(x, y + 3, TILE, 1, "#1f232a"); // lit top cap
-      if (frontFacing) { r(x, y + TILE - 2, TILE, 2, "#23272e"); ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.fillRect(x, y + TILE, TILE, 3); }
+      if (isWall(tx, ty + 1)) r(x + 6, y, 4, TILE, "#a39a84");  // one continuous edge down a vertical run, not a cap per tile
+      else { r(x, y, TILE, 3, "#c7bda4"); r(x, y + 3, TILE, 1, "#1f232a"); r(x, y + TILE - 2, TILE, 2, "#23272e"); ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.fillRect(x, y + TILE, TILE, 3); }
       r(x, y, 1, TILE, "rgba(255,255,255,.04)");
     }
   }
   function drawWallDecor() {
     // fire extinguishers, whiteboards, clock mounted on interior-facing walls
-    const ext = [{ x: 9, y: 1 }, { x: 44, y: 1 }, { x: 4, y: 23 }, { x: 35, y: 12 }, { x: 25, y: 23 }];
+    const ext = [{ x: 9, y: 1 }, { x: 44, y: 1 }, { x: 8, y: 23 }, { x: 35, y: 12 }, { x: 28, y: 23 }];
     ext.forEach((e) => { const x = e.x * TILE, y = e.y * TILE; r(x + 6, y + 4, 4, 8, "#d0392b"); r(x + 6, y + 3, 4, 2, "#111"); r(x + 7, y + 6, 2, 3, "#f4c84a"); });
-    const wb = [{ x: 18, y: 1 }, { x: 33, y: 1 }];
+    const wb = [{ x: 26, y: 1 }, { x: 46, y: 1 }];
     wb.forEach((b) => { const x = b.x * TILE, y = b.y * TILE; r(x, y + 2, 44, 11, "#eef1f4"); ctx.strokeStyle = "#8a8f98"; ctx.strokeRect(x + .5, y + 2.5, 43, 10); r(x + 3, y + 5, 18, 1.5, "#4a8"); r(x + 3, y + 8, 26, 1.5, "#48c"); r(x + 3, y + 11, 12, 1.5, "#c58"); });
     // wall clock in leadership
-    disc(6 * TILE, 1 * TILE + 8, 5, "#e9e6dc"); ctx.strokeStyle = "#333"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(6 * TILE, 1 * TILE + 8); ctx.lineTo(6 * TILE, 1 * TILE + 4); ctx.moveTo(6 * TILE, 1 * TILE + 8); ctx.lineTo(6 * TILE + 3, 1 * TILE + 8); ctx.stroke();
+    const cx = 11 * TILE, cy = 1 * TILE + 8;
+    disc(cx, cy, 5, "#e9e6dc"); ctx.strokeStyle = "#333"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - 4); ctx.moveTo(cx, cy); ctx.lineTo(cx + 3, cy); ctx.stroke();
   }
 
   function drawRoomsFurniture() {
     ROOMS_DEF.forEach((rm) => {
-      const ix = rm.tx * TILE, iy = rm.ty * TILE, iw = rm.tw * TILE, ih = rm.th * TILE;
-      // name plate
-      const col = rm.team ? TEAM_COLORS[rm.team] : "#4b5563";
-      ctx.fillStyle = col; roundRect(ix + 3, iy + 3, Math.min(iw - 6, rm.label.length * 4.2 + 8), 9, 2); ctx.fill();
-      ctx.font = "6px ui-monospace, monospace"; ctx.fillStyle = "#fff"; ctx.fillText(rm.label, ix + 6, iy + 10);
       if (rm.kind === "meeting") confTable(rm);
       else if (rm.kind === "cafeteria") cafeteria(rm);
-      else if (rm.kind === "lounge") lounge(rm);
       else if (rm.kind === "team") { teamTable(rm); if (rm.cooler) waterCooler(rm.cooler.x, rm.cooler.y); }
     });
     // potted plants in corners of the floor
@@ -216,13 +248,15 @@
     r(x, y, w, h, "#7a4f2c"); r(x, y, w, 3, "#9c6b3f");
     for (let s = x + 8; s < x + w - 4; s += 16) { chair(s, y - 8); chair(s, y + h + 2); }
     r(x + w / 2 - 5, y + 4, 10, 8, "#3f9158"); // centerpiece plant
-    // projector screen on top wall
-    r(rm.tx * TILE + rm.tw * TILE / 2 - 14, rm.ty * TILE + 1, 28, 3, "#e8e8ee");
+    // projector screen on top wall (flush, above the plate band)
+    r(rm.tx * TILE + rm.tw * TILE / 2 - 14, rm.ty * TILE, 28, 3, "#e8e8ee");
   }
+  // the stand-up table sits right-aligned below the plate band, so no chair covers the room plate
+  function teamTableGeom(rm) { const w = Math.min(rm.tw * TILE - 10, 70); return { x: (rm.tx + rm.tw) * TILE - w - 8, y: rm.ty * TILE + 30, w: w, h: 11 }; }
   function teamTable(rm) {
-    const x = rm.tx * TILE + 3, y = rm.ty * TILE + 14, w = Math.min(rm.tw * TILE - 10, 70), h = 11;
-    r(x, y, w, h, "#7a4f2c"); r(x, y, w, 2, "#9c6b3f");
-    for (let s = x + 8; s < x + w - 4; s += 16) { chair(s, y - 7); chair(s, y + h + 1); }
+    const g = teamTableGeom(rm);
+    r(g.x, g.y, g.w, g.h, "#7a4f2c"); r(g.x, g.y, g.w, 2, "#9c6b3f");
+    for (let s = g.x + 8; s < g.x + g.w - 4; s += 16) { chair(s, g.y - 7); chair(s, g.y + g.h + 1); }
   }
   function cafeteria(rm) {
     const bx = rm.tx * TILE, by = rm.ty * TILE, bw = rm.tw * TILE, bh = rm.th * TILE;
@@ -233,24 +267,14 @@
     // fridge
     r(bx + bw - 22, by + 14, 14, 24, "#dfe3e8"); r(bx + bw - 22, by + 26, 14, 1, "#9aa"); r(bx + bw - 11, by + 17, 1.5, 7, "#8a929c"); r(bx + bw - 11, by + 28, 1.5, 7, "#8a929c");
     // vending machine
-    r(bx + 6, by + bh - 24, 12, 22, "#2b3a55"); r(bx + 8, by + bh - 22, 8, 12, "#7fb0ff"); for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) r(bx + 9 + j * 4, by + bh - 20 + i * 4, 2, 2, pick(["#e7483b", "#f4c84a", "#49b36a"])); r(bx + 8, by + bh - 8, 8, 2, "#111");
+    r(bx + 6, by + bh - 24, 12, 22, "#2b3a55"); r(bx + 8, by + bh - 22, 8, 12, "#7fb0ff"); for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) r(bx + 9 + j * 4, by + bh - 20 + i * 4, 2, 2, ["#e7483b", "#f4c84a", "#49b36a"][(i + j) % 3]); r(bx + 8, by + bh - 8, 8, 2, "#111");
     // coffee machine
     r(bx + 22, by + bh - 22, 9, 10, "#3a3f49"); r(bx + 24, by + bh - 14, 5, 3, "#1a1d22"); r(bx + 24, by + bh - 20, 5, 2, "#c0392b");
     // round table + stools
-    const tx = bx + bw / 2 + 6, tyy = by + bh - 16; disc(tx, tyy, 9, "#8a5a34"); disc(tx, tyy, 9, "rgba(0,0,0,0)"); ctx.strokeStyle = "#6f4a28"; ctx.stroke();
+    const tx = bx + bw / 2 + 6, tyy = by + bh - 40; disc(tx, tyy, 9, "#8a5a34"); disc(tx, tyy, 9, "rgba(0,0,0,0)"); ctx.strokeStyle = "#6f4a28"; ctx.stroke();
     [[-13, 0], [13, 0], [0, -12], [0, 12]].forEach((o) => disc(tx + o[0], tyy + o[1], 4, "#444a56"));
     // shelving on right wall
     for (let i = 0; i < 3; i++) { r(bx + bw - 8, by + 6 + i * 6, 6, 4, "#6b4423"); r(bx + bw - 7, by + 6 + i * 6, 1.5, 4, "#c04"); r(bx + bw - 5, by + 6 + i * 6, 1.5, 4, "#2a2"); }
-  }
-  function lounge(rm) {
-    const bx = rm.tx * TILE, by = rm.ty * TILE, bw = rm.tw * TILE, bh = rm.th * TILE;
-    // couch
-    r(bx + 8, by + 18, 40, 12, "#3e5165"); r(bx + 8, by + 16, 40, 4, "#4a6179"); r(bx + 6, by + 18, 4, 12, "#4a6179"); r(bx + 44, by + 18, 4, 12, "#4a6179");
-    // coffee table + rug
-    rug(bx + 14, by + 32, 30, 10, "#5a4a3a"); r(bx + 20, by + 34, 18, 6, "#7a4f2c");
-    // bookshelves
-    for (let b = 0; b < 2; b++) { const sx = bx + bw - 16 + b * 8, sy = by + 6; r(sx, sy, 7, 26, "#6b4423"); for (let i = 0; i < 4; i++) { r(sx + 1, sy + 2 + i * 6, 5, 5, "#8a5a34"); r(sx + 1, sy + 2 + i * 6, 1.5, 5, pick(["#c04", "#28c", "#2a2", "#f4c84a"])); r(sx + 4, sy + 2 + i * 6, 1.5, 5, pick(["#c04", "#28c", "#2a2", "#f4c84a"])); } }
-    plant(bx + 4, by + bh - 20);
   }
   function rug(x, y, w, h, c) { ctx.fillStyle = c; roundRect(x, y, w, h, 3); ctx.fill(); ctx.strokeStyle = "rgba(255,255,255,.08)"; ctx.lineWidth = 1; roundRect(x + 2, y + 2, w - 4, h - 4, 2); ctx.stroke(); }
   function plant(x, y) { r(x + 4, y + 10, 8, 6, "#8a5a34"); disc(x + 8, y + 6, 7, "#3f8f58"); disc(x + 5, y + 4, 3.5, "#57b06e"); disc(x + 11, y + 5, 3, "#4f9f63"); }
@@ -266,14 +290,18 @@
     r(x + 8, y - 9, 13, 9, "#11161d"); r(x + 9, y - 8, 11, 7, "#0e1620"); r(x + 13, y + 0, 3, 2, "#2a3340"); r(x + 10, y + 2, 9, 1, "#3a4350");
     const lit = colorOf(p.role);
     r(x + 10, y - 7, 9, 1, lit); r(x + 10, y - 5, 6, 1, "rgba(255,255,255,.45)"); r(x + 10, y - 3, 7, 1, "rgba(255,255,255,.25)");
-    if (!p.walking && p.status === "working" && Math.floor(S.time * 2) % 2 === 0) r(x + 10, y - 1, 3, 1, "#9ff0e6");
     // keyboard + mouse
     r(x + 6, y + 6, 13, 3, "#cfd3da"); r(x + 21, y + 7, 3, 2, "#cfd3da");
   }
+  function drawCursor(p) { if (!p.walking && p.status === "working" && Math.floor(S.time * 2) % 2 === 0) r(p.deskX + 10, p.deskY - 1, 3, 1, "#9ff0e6"); }
   function drawPerson(p) {
-    const x = Math.round(p.x), y = Math.round(p.y + p.bob);
-    ctx.fillStyle = "rgba(0,0,0,.25)"; ctx.beginPath(); ctx.ellipse(x, y, 6, 2.5, 0, 0, 7); ctx.fill();
-    const sw = p.walking ? (Math.floor(S.time * 10) % 2 ? 1.5 : -1.5) : 0;
+    const x = Math.round(p.x), y = Math.round(p.y + p.bob), sw = p.walking && !reduceMotion.matches ? (Math.floor(S.time * 10) % 2 ? 1.5 : -1.5) : 0;
+    ctx.fillStyle = "rgba(0,0,0,.3)"; ctx.beginPath(); ctx.ellipse(x, y, 6.5, 2.6, 0, 0, 7); ctx.fill();
+    if (S.selectedKind === "person" && p.id === S.selected) { ring(x, y, 9.5, 4, TEAM_COLORS[p.team], 2); ctx.strokeStyle = "#fff"; ctx.lineWidth = 0.8; ctx.stroke(); }
+    else if (p === S.hover) ring(x, y, 8.5, 3.6, "rgba(255,255,255,.85)", 1);
+    if (S.chapterFilter !== "all" && matches(p)) ring(x, y, 8.5, 3.6, CHAPTERS[S.chapterFilter].color, 1.6);
+    // 1 px dark outline so sprites read on any floor
+    const OL = "#15171c"; r(x - 4 + sw, y - 7, 4.6, 9, OL); r(x - sw, y - 7, 4.6, 9, OL); r(x - 6.4, y - 14, 12.8, 10, OL); disc(x, y - 17.3, 5.1, OL);
     r(x - 3 + sw, y - 6, 2.6, 6, "#2f3340"); r(x + 1 - sw, y - 6, 2.6, 6, "#2f3340");
     r(x - 3 + sw, y - 1, 2.6, 2, "#1b1d22"); r(x + 1 - sw, y - 1, 2.6, 2, "#1b1d22"); // shoes
     r(x - 4.2, y - 13, 8.4, 8, p.shirt); r(x - 4.2, y - 13, 8.4, 1.6, "rgba(255,255,255,.18)");
@@ -282,11 +310,6 @@
     disc(x, y - 17, 4, p.skin); // head
     hair(x, y - 20, p.hair, p.hairStyle);
     if (p.facing !== "up") { r(x - 1.8, y - 17.5, 1.2, 1.3, "#222"); r(x + 0.7, y - 17.5, 1.2, 1.3, "#222"); }
-    if (p === S.byId[S.selected]) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 0.9; roundRect(x - 6, y - 24, 12, 26, 3); ctx.stroke(); }
-    // name plate (bold, outlined)
-    ctx.font = "6px ui-sans-serif, sans-serif"; const nm = first(p.name), nw = ctx.measureText(nm).width;
-    ctx.fillStyle = "rgba(10,12,14,.72)"; roundRect(x - nw / 2 - 2, y + 2, nw + 4, 8, 2); ctx.fill();
-    ctx.fillStyle = "#fff"; ctx.fillText(nm, x - nw / 2, y + 8);
   }
   function hair(x, y, c, style) {
     if (style === 3) { disc(x, y + 1, 3.6, c); r(x - 3.6, y + 1, 7.2, 2, c); return; } // short/bald-ish
@@ -297,31 +320,44 @@
     else if (style === 4) { r(x - 4, y - 1, 8, 2, c); r(x + 2.6, y + 1, 2, 6, c); } // ponytail
     else { r(x - 4.2, y - 1, 8.4, 3.2, c); r(x - 4.2, y - 1, 1.6, 5, c); r(x + 2.6, y - 1, 1.6, 5, c); }
   }
-  function drawStatusPill(p) {
-    const text = statusWord(p);
-    ctx.font = "6px ui-sans-serif, sans-serif"; const w = ctx.measureText(text).width + 7, x = Math.round(p.x) - w / 2, yy = Math.round(p.y + p.bob) - 34;
-    ctx.fillStyle = "#f6f4ec"; roundRect(x, yy, w, 9, 2); ctx.fill(); ctx.strokeStyle = "#c7c2b2"; ctx.lineWidth = 0.6; ctx.stroke();
-    r(x + 3, yy + 3.5, 2, 2, p.status === "meeting" ? "#f6b24a" : p.walking ? "#64748b" : colorOf(p.role));
-    ctx.fillStyle = "#1b1b1b"; ctx.fillText(text, x + 7, yy + 6.6);
+  function fitText(t, maxW) { if (ctx.measureText(t).width <= maxW) return t; while (t.length > 1 && ctx.measureText(t + "…").width > maxW) t = t.slice(0, -1); return t + "…"; }
+  function drawNamePlate(p) {
+    const x = Math.round(p.x), y = Math.round(p.y + p.bob), nm = first(p.name), nw = Math.ceil(ctx.measureText(nm).width), l = Math.round(x - nw / 2 - 2.5);
+    ctx.fillStyle = "rgba(10,12,14,.8)"; roundRect(l, y + 2, nw + 5, 8, 2); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.fillText(nm, l + 2.5, y + 8);
+  }
+  const PILL_BG = { meeting: "#fde3a7", break: "#d6f0de", messaging: "#d8e6fd", awaiting: "#e7e1fb", starting: "#eceae2" };
+  function drawStatusPill(p, e) {
+    const f = focus(p);
+    if (!f && (!matches(p) || p.walking || p.busy)) return;  // walkers and attendees: their legs and the room chip say it
+    const x = Math.round(p.x), y = Math.round(p.y + p.bob), dot = ST_COLORS[statusKind(p)], flash = p.flash > 0;
+    // below 1:1 a status dot replaces the pill unless someone is talking or on your request
+    if (!flash && !f && e < 1 && p.status !== "messaging" && p.status !== "awaiting" && !p.req) { r(x - 2.5, y - 28, 5, 5, "#15171c"); r(x - 1.5, y - 27, 3, 3, dot); return; }
+    const text = flash ? fitText("done " + p.flashTicket, p.pillMax) : f ? statusWord(p) : fitText(statusWord(p), p.pillMax);
+    const w = Math.ceil(ctx.measureText(text).width) + 11, px = Math.round(x - w / 2), yy = y - 34;
+    ctx.fillStyle = flash ? "#46d17f" : p.walking ? "#e6e9ee" : PILL_BG[p.status] || "#f6f4ec"; roundRect(px, yy, w, 9, 2); ctx.fill();
+    if (!flash && p.status === "working" && !p.walking) { ctx.save(); ctx.clip(); r(px, yy, w * Math.min(1, p.progress / 100), 9, p.req ? "#bfdbfe" : "#cdeccf"); ctx.restore(); }
+    ctx.strokeStyle = p.req ? "#3b82f6" : "rgba(0,0,0,.35)"; ctx.lineWidth = p.req ? 0.9 : 0.6; ctx.stroke();
+    r(px + 3, yy + 3, 3, 3, dot);
+    ctx.fillStyle = "#1b1b1b"; ctx.fillText(text, px + 8, yy + 6.6);
   }
   function drawEnvelope(e) {
+    if (e.t < 0) return;
     const t = Math.min(1, e.t), x = e.sx + (e.tx - e.sx) * t, y = e.sy + (e.ty - e.sy) * t - Math.sin(t * Math.PI) * 16;
-    r(x - 5, y - 3, 10, 7, "#fbfaf4"); ctx.strokeStyle = "#b9b3a2"; ctx.lineWidth = .5; ctx.strokeRect(x - 5, y - 3, 10, 7);
+    r(x - 5, y - 3, 10, 7, "#fbfaf4"); ctx.strokeStyle = "#3a3a3a"; ctx.lineWidth = .8; ctx.strokeRect(x - 5, y - 3, 10, 7);
     ctx.beginPath(); ctx.moveTo(x - 5, y - 3); ctx.lineTo(x, y + 1); ctx.lineTo(x + 5, y - 3); ctx.strokeStyle = "#c9765a"; ctx.stroke();
   }
 
-  function drawAmbient() {
-    const h = S.simMin / 60; let oc = null, oa = 0;
-    if (h < 10) { oc = "255,150,70"; oa = 0.14 * clamp(10 - h, 0, 1); }
-    else if (h < 16) { oa = 0; }
-    else if (h < 19) { oc = "255,138,54"; oa = 0.22 * clamp((h - 16) / 3, 0, 1); }
-    else { oc = "16,24,60"; oa = 0.12 + 0.32 * clamp((h - 19) / 4, 0, 1); }
-    if (oa > 0) { ctx.fillStyle = "rgba(" + oc + "," + oa.toFixed(3) + ")"; ctx.fillRect(0, 0, LOGW, LOGH); }
-    if (S.glowBoost > 0.05) {
-      ctx.save(); ctx.globalCompositeOperation = "lighter";
-      S.lights.forEach((l) => { const g = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, l.rad * 0.75); g.addColorStop(0, "rgba(255,232,186," + (0.16 * S.glowBoost).toFixed(3) + ")"); g.addColorStop(1, "rgba(255,232,186,0)"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(l.x, l.y, l.rad * 0.75, 0, 7); ctx.fill(); });
-      ctx.restore();
-    }
+  function glow(x, y, rad, rgb, a) { const g = ctx.createRadialGradient(x, y, 0, x, y, rad); g.addColorStop(0, "rgba(" + rgb + "," + a.toFixed(3) + ")"); g.addColorStop(1, "rgba(" + rgb + ",0)"); ctx.fillStyle = g; ctx.fillRect(x - rad, y - rad, 2 * rad, 2 * rad); }
+  function drawAmbient() {  // warm washes at dawn and dusk; a multiply night darkens instead of fogging, lit by monitors and room lights
+    const h = S.simMin / 60, warm = h < 10 ? 0.12 * (10 - h) : 0.16 * clamp(Math.min((h - 16) / 3, 20 - h), 0, 1), dark = 0.6 * clamp((h - 18) / 4, 0, 1);
+    if (warm > 0) { ctx.fillStyle = "rgba(255,150,70," + warm.toFixed(3) + ")"; ctx.fillRect(0, 0, LOGW, LOGH); }
+    if (dark <= 0) return;
+    ctx.save(); ctx.globalCompositeOperation = "multiply"; ctx.fillStyle = "rgba(38,50,96," + dark.toFixed(3) + ")"; ctx.fillRect(0, 0, LOGW, LOGH);
+    ctx.globalCompositeOperation = "lighter";
+    S.people.forEach((p) => { if (!p.walking && !p.busy && p.status !== "break") glow(p.deskX + 14, p.deskY - 4, 18, "120,190,255", 0.32 * dark); });
+    S.lights.forEach((l) => glow(l.x, l.y, l.rad * 0.55, "255,214,150", 0.12 * dark));
+    ctx.restore();
   }
   function bustHair(cx, cy, c, style) {
     if (style === 3) { r(cx - 12, cy + 2, 3, 7, c); r(cx + 9, cy + 2, 3, 7, c); return; } // balding: side hair only
@@ -332,35 +368,90 @@
     else if (style === 4) { r(cx + 7, cy - 6, 5, 17, c); }
     else { r(cx - 12, cy - 11, 5, 15, c); r(cx + 7, cy - 11, 5, 15, c); }
   }
-  function drawPortrait(p) {
-    const w = 66, h = 76, x = clamp(Math.round(p.x) - w / 2, 2, LOGW - w - 2), y = clamp(Math.round(p.y) - h - 26, 2, LOGH - h - 2), col = TEAM_COLORS[p.team] || "#4b5563";
-    ctx.fillStyle = "rgba(0,0,0,.4)"; roundRect(x + 2, y + 3, w, h, 5); ctx.fill();
-    ctx.fillStyle = "#12151b"; roundRect(x, y, w, h, 5); ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
-    const cx = x + w / 2, hy = y + 22;
-    ctx.fillStyle = p.shirt; roundRect(cx - 16, y + 34, 32, 24, 8); ctx.fill();
-    disc(cx, hy, 12, p.skin);
-    bustHair(cx, hy, p.hair, p.hairStyle);
-    r(cx - 4, hy - 1, 2.4, 2.8, "#222"); r(cx + 1.6, hy - 1, 2.4, 2.8, "#222");
-    r(cx - 2.5, hy + 5, 5, 1.4, "rgba(0,0,0,.3)");
+  function drawCard(p, t) {  // hover card: constant on-screen size, kept inside the visible floor and off the person and their pill
+    const u = Math.max(1, 1 / S.cssScale) / S.view.z, w = 96, h = 82, W = w * u, H = h * u, px = Math.round(p.x), py = Math.round(p.y);
+    const x0 = -t.tx / t.s, y0 = -t.ty / t.s, x1 = (canvas.width - t.tx) / t.s, y1 = (canvas.height - t.ty) / t.s;
+    let x = clamp(px - W / 2, x0 + 2, x1 - W - 2), y = py - H - 37;
+    if (y < y0 + 2) { y = py + 14; if (y + H > y1 - 2) { y = clamp(py - H / 2, y0 + 2, y1 - H - 2); x = px + 14 + W < x1 ? px + 14 : px - 14 - W; } }
+    ctx.save(); ctx.translate(x, y); ctx.scale(u, u);
+    ctx.fillStyle = "rgba(0,0,0,.4)"; roundRect(2, 3, w, h, 5); ctx.fill();
+    ctx.fillStyle = "#12151b"; roundRect(0, 0, w, h, 5); ctx.fill(); ctx.strokeStyle = TEAM_COLORS[p.team]; ctx.lineWidth = 1.5; ctx.stroke();
+    const cx = w / 2, hy = 20;
+    ctx.fillStyle = p.shirt; roundRect(cx - 16, 32, 32, 18, 8); ctx.fill();
+    disc(cx, hy, 12, p.skin); bustHair(cx, hy, p.hair, p.hairStyle);
+    r(cx - 4, hy - 1, 2.4, 2.8, "#222"); r(cx + 1.6, hy - 1, 2.4, 2.8, "#222"); r(cx - 2.5, hy + 5, 5, 1.4, "rgba(0,0,0,.3)");
     ctx.textAlign = "center";
-    ctx.font = "7px ui-sans-serif, sans-serif"; ctx.fillStyle = "#fff"; ctx.fillText(first(p.name), cx, y + h - 20);
-    ctx.font = "5px ui-monospace, monospace"; ctx.fillStyle = col; ctx.fillText((ROLES[p.role] || {}).label || "", cx, y + h - 12);
-    ctx.fillStyle = "#9aa3b2"; ctx.fillText(p.ticket + " · " + statusWord(p), cx, y + h - 5);
-    ctx.textAlign = "left";
+    ctx.font = "bold 8px ui-sans-serif, sans-serif"; ctx.fillStyle = "#fff"; ctx.fillText(first(p.name), cx, h - 25);
+    ctx.font = "6px ui-sans-serif, sans-serif"; ctx.fillStyle = "#c9d1dc"; ctx.fillText(fitText((ROLES[p.role] || {}).label || "", w - 10), cx, h - 16);
+    r(8, h - 13, w - 16, 2, "rgba(255,255,255,.14)"); r(8, h - 13, (w - 16) * Math.min(1, p.progress / 100), 2, p.req ? "#5db0ff" : "#46d17f");
+    ctx.fillStyle = "#9aa3b2"; ctx.fillText(fitText(p.ticket + " · " + statusWord(p), w - 10), cx, h - 4);
+    ctx.restore();
+  }
+  function drawRoomPlates() {  // dark plate + squad tab, then one amber chip per meeting in the room, stacked so none reaches the decor
+    ctx.font = "bold 7px ui-sans-serif, sans-serif";
+    ROOMS_DEF.forEach((rm) => {
+      const x = rm.tx * TILE + 3, y = rm.ty * TILE + 3, w = Math.ceil(ctx.measureText(rm.label).width) + 11;
+      ctx.fillStyle = "rgba(12,14,18,.9)"; roundRect(x, y, w, 11, 2); ctx.fill();
+      ctx.fillStyle = rm.team ? TEAM_COLORS[rm.team] : "#9aa3b2"; roundRect(x + 1.5, y + 1.5, 3, 8, 1); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.fillText(rm.label, x + 7, y + 8.5);
+      S.meetings.filter((m) => m.room === rm).forEach((m, i) => {
+        const t = meetingName(m).toUpperCase(), cy = y + i * 13;
+        ctx.fillStyle = "#f6b24a"; roundRect(x + w + 3, cy, Math.ceil(ctx.measureText(t).width) + 8, 11, 2); ctx.fill();
+        ctx.fillStyle = "#1b1b1b"; ctx.fillText(t, x + w + 7, cy + 8.5);
+      });
+    });
+  }
+  function drawMarks() {  // room highlights (filter, meeting, selection), talk links and the locate ring
+    const sel = S.selectedKind === "room" ? roomById(S.selected) : S.selectedKind === "team" ? ROOMS_DEF.find((rm) => rm.team === S.selected) : null;
+    const amber = "rgba(246,178,74," + (reduceMotion.matches ? 0.7 : 0.55 + 0.3 * Math.sin(S.time * 4)).toFixed(2) + ")";
+    ctx.lineWidth = 2;
+    ROOMS_DEF.forEach((rm) => {
+      const x = rm.tx * TILE, y = rm.ty * TILE, w = rm.tw * TILE, h = rm.th * TILE;
+      if (S.filter !== "all" && rm.team !== S.filter) { ctx.fillStyle = "rgba(6,8,12,.35)"; ctx.fillRect(x, y, w, h); }
+      if (rm === sel) { ctx.fillStyle = "rgba(255,255,255,.04)"; ctx.fillRect(x, y, w, h); }
+      const c = rm === sel ? "rgba(255,255,255,.7)" : S.meetings.some((m) => m.room === rm) ? amber : rm.team === S.filter ? TEAM_COLORS[rm.team] : null;
+      if (c) { ctx.strokeStyle = c; ctx.strokeRect(x + 1, y + 1, w - 2, h - 2); }
+    });
+    ctx.setLineDash([2, 2]); ctx.lineWidth = 0.8; ctx.strokeStyle = "rgba(255,255,255,.5)";
+    S.talks.forEach((k) => { if (!matches(k.a) && !matches(k.b)) return; ctx.beginPath(); ctx.moveTo(k.a.x, k.a.y - 12); ctx.lineTo(k.b.x, k.b.y - 12); ctx.stroke(); });
+    ctx.setLineDash([]);
+    const lp = S.byId[S.locate];
+    if (lp) { const rr = reduceMotion.matches ? 9 : 9 + 3 * Math.sin(S.time * 6); ring(lp.x, lp.y, rr, rr * 0.45, "#fff", 1.5); }
+  }
+  function paintStatic(t) {  // floor, walls, furniture and desks only change with the canvas size or the view
+    const key = canvas.width + "x" + canvas.height + ":" + t.s + ":" + t.tx + ":" + t.ty;
+    if (key === bgKey) return;
+    bgKey = key; bg.width = canvas.width; bg.height = canvas.height;
+    const main = ctx; ctx = bg.getContext("2d"); ctx.setTransform(t.s, 0, 0, t.s, t.tx, t.ty);
+    r(0, 0, LOGW, LOGH, "#0b0d10"); drawFloor(); drawLights(); drawWalls(); drawWallDecor(); drawRoomsFurniture(); S.people.forEach(drawDesk);
+    ctx = main;
   }
   function render() {
-    const hh = S.simMin / 60; S.glowBoost = clamp((hh - 16) / 5, 0, 1);
-    r(0, 0, LOGW, LOGH, "#0b0d10");
-    drawFloor(); drawLights(); drawWalls(); drawWallDecor(); drawRoomsFurniture();
-    S.people.forEach(drawDesk);
-    S.envelopes.forEach(drawEnvelope);
+    if (S.k / (window.devicePixelRatio || 1) !== S.cssScale) return fit();  // DPR changed (other monitor, zoom): refit, fit() renders
+    const t = viewXform(), e = t.s / (window.devicePixelRatio || 1), m = S.mouse && toLogical(S.mouse);
+    S.hover = m ? personAt(m.x, m.y) : null;  // every frame, so the card follows whoever is under a still pointer
+    paintStatic(t);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(bg, 0, 0); ctx.setTransform(t.s, 0, 0, t.s, t.tx, t.ty);
+    if (!reduceMotion.matches) S.people.forEach(drawCursor);
     const order = S.people.slice().sort((a, b) => a.y - b.y);
-    order.forEach((p) => { if (visible(p)) drawPerson(p); });
+    order.forEach((p) => { ctx.globalAlpha = matches(p) || focus(p) ? 1 : 0.22; drawPerson(p); }); ctx.globalAlpha = 1;
     drawAmbient();
-    order.forEach((p) => { if (visible(p)) drawStatusPill(p); });
-    if (S.hover) drawPortrait(S.hover);
+    if (S.dayFade > 0) { ctx.fillStyle = "rgba(6,8,20," + (0.6 * S.dayFade / 1.2).toFixed(3) + ")"; ctx.fillRect(0, 0, LOGW, LOGH); }
+    drawMarks();
+    // label pass: last, so nothing covers a label and the night dims none (below 0.7 CSS px per logical px only focused people keep names)
+    drawRoomPlates();
+    ctx.font = "bold 6px ui-sans-serif, sans-serif";
+    order.forEach((p) => { if (focus(p) || (matches(p) && e >= 0.7 && !(p.busy && !p.path.length))) drawNamePlate(p); });
+    ctx.font = "6px ui-sans-serif, sans-serif";
+    order.forEach((p) => drawStatusPill(p, e));
+    S.envelopes.forEach(drawEnvelope);
+    if (S.hover) drawCard(S.hover, t);
+    const rm = m && !S.hover && roomAt(m.x, m.y), cur = S.hover || rm ? "pointer" : "", tip = rm ? (rm.team ? TEAMS[rm.team].name + ": click for the team" : rm.label + ": click for the room") : "";
+    if (canvas.style.cursor !== cur) canvas.style.cursor = cur;
+    if (canvas.title !== tip) canvas.title = tip;
   }
-  function visible(p) { return (S.filter === "all" || p.team === S.filter) && (S.chapterFilter === "all" || p.chapter === S.chapterFilter); }
+  function matches(p) { return (S.filter === "all" || p.team === S.filter) && (S.chapterFilter === "all" || p.chapter === S.chapterFilter); }
+  const focus = (p) => p === S.hover || (S.selectedKind === "person" && S.selected === p.id) || S.locate === p.id;
 
   // ---------- sim ----------
   // BFS pathfinding across walkable tiles so agents walk THROUGH doorways, not walls.
@@ -384,48 +475,59 @@
     while (c) { path.push(c); c = prev.get(key(c[0], c[1])); }
     path.reverse(); return path.slice(1);
   }
-  function goTo(p, destPx, pending, label) {
+  function goTo(p, destPx, pending) {
     const sx = clamp(Math.floor(p.x / TILE), 0, GRID_W - 1), sy = clamp(Math.floor(p.y / TILE), 0, GRID_H - 1);
     const tx = clamp(Math.floor(destPx.x / TILE), 0, GRID_W - 1), ty = clamp(Math.floor(destPx.y / TILE), 0, GRID_H - 1);
     const tiles = pathTiles(sx, sy, tx, ty) || [];
     const pts = tiles.map((t) => ({ x: t[0] * TILE + 8, y: t[1] * TILE + 11 }));
     pts.push({ x: destPx.x, y: destPx.y });
-    p.path = pts; p.pendingStatus = pending || "working"; if (label) p.destLabel = label;
+    p.path = pts; p.pendingStatus = pending || "working";
   }
   function moveTick(dt) {
+    const pace = Math.max(1, S.speed / 2);  // walks speed up at 4x too, so people still reach their meetings
     S.people.forEach((p) => {
       if (p.path && p.path.length) {
         const wp = p.path[0], dx = wp.x - p.x, dy = wp.y - p.y, d = Math.hypot(dx, dy);
-        if (d < 1.3) { p.x = wp.x; p.y = wp.y; p.path.shift(); if (p.path.length === 0) { p.walking = false; p.status = p.pendingStatus || "working"; p.destLabel = "desk"; if (p.status === "starting") p.startTimer = rand(1.5, 3); } }
-        else { const sp = Math.min(p.speed * dt, d); p.x += dx / d * sp; p.y += dy / d * sp; p.walking = true; p.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up"); }
+        if (d < 1.3) { p.x = wp.x; p.y = wp.y; p.path.shift(); if (p.path.length === 0) { p.walking = false; p.status = p.pendingStatus || "working"; if (p.status === "starting") p.startTimer = rand(1.5, 3); } }
+        else { const sp = Math.min(p.speed * dt * pace, d); p.x += dx / d * sp; p.y += dy / d * sp; p.walking = true; p.facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up"); }
       }
       if (p.startTimer > 0) { p.startTimer -= dt; if (p.startTimer <= 0 && p.status === "starting") p.status = "working"; }
-      if (p.status === "working" && !p.walking) { p.actTimer -= dt; if (p.actTimer <= 0) { p.activity = fillAct(pick(ACTIVITIES[p.role] || ["working"])); p.actTimer = rand(4, 8); } }
-      p.bob = (!p.walking && (p.status === "working" || p.status === "idle")) ? Math.sin(S.time * 3 + p.phase) * 0.6 : 0;
+      if (p.status === "working" && !p.walking && !p.awaitingReply) { p.actTimer -= dt; if (p.actTimer <= 0) { p.activity = fillAct(pick(ACTIVITIES[p.role] || ["working"])); p.actTimer = rand(4, 8); } }
+      p.bob = (!reduceMotion.matches && !p.walking && (p.status === "working" || p.status === "idle")) ? Math.sin(S.time * 3 + p.phase) * 0.6 : 0;
+      if (p.flash > 0) p.flash -= dt;
     });
+    if (S.dayFade > 0) S.dayFade -= dt;
     S.envelopes = S.envelopes.filter((e) => { e.t += dt / e.dur; return e.t < 1; });
   }
   function advance(dm) {
     S.people.forEach((p) => {
       if (p.busy || p.status === "break" || p.status === "starting") return;
       p.progress += p.rate * dm;
-      if (p.progress >= 100) {
-        if (p.fromUser) { feed('<span class="who" style="color:' + colorOf(p.role) + '">' + first(p.name) + "</span> finished your request: " + p.task, "ship"); p.fromUser = false; }
-        else { feed('<span class="who" style="color:' + colorOf(p.role) + '">' + first(p.name) + "</span> shipped " + p.ticket + ": " + p.task, "ship"); S.shippedToday++; }
-        assignTask(p);
-      }
+      if (p.progress >= 100) { p.flash = 0.6; p.flashTicket = p.ticket; finishTask(p); }
     });
   }
+  function finishTask(p) {  // one line per request (not per recipient), then their next request or a simulated ticket
+    const req = p.req, track = (ROLES[p.role] || {}).track;
+    S.today.shipped++;
+    if (!req) feed(who(p) + (track === "build" || track === "delivery" ? " shipped " : " finished ") + p.ticket + " · " + esc(p.task), "ship");
+    else if (++req.done === req.total) {
+      S.today.requests++; setText(req.li.querySelector(".st"), "done");
+      feed(esc(targetLabel(req.target)) + " wrapped up your request (simulated" + (req.total > 1 ? ", " + req.done + "/" + req.total : "") + "): " + esc(req.text), "ship", true);
+    }
+    const next = p.inbox.shift(); p.req = null;
+    if (next) startRequest(p, next.req, next); else assignTask(p);
+  }
   const sayLine = (p, other) => fillTask(pick(SAY[p.role] || SAY.leadership)).replace("{other}", first(other));
+  function sendEnvelope(sx, sy, tx, ty, delay = 0) { if (!reduceMotion.matches) S.envelopes.push({ sx: sx, sy: sy, tx: tx, ty: ty, t: -delay / 1.2, dur: 1.2 }); }
   function startTalk(a, b) {
     if (a.busy || b.busy || a.walking || b.walking || a.status === "messaging" || b.status === "messaging") return;
     const line = sayLine(a, b.name), cross = a.team !== b.team;
-    a.status = "messaging"; b.status = "awaiting";
-    S.envelopes.push({ sx: a.x, sy: a.y - 16, tx: b.x, ty: b.y - 16, t: 0, dur: 1.1 });
-    feed('<span class="who" style="color:' + colorOf(a.role) + '">' + first(a.name) + "</span> → <span class=\"who\" style=\"color:" + colorOf(b.role) + "\">" + first(b.name) + "</span>" + (cross ? ' <span class="ts">[cross-team]</span>' : "") + ": " + line);
+    a.status = "messaging"; b.status = "awaiting"; a.talkWith = b; b.talkWith = a;
+    sendEnvelope(a.x, a.y - 16, b.x, b.y - 16);
+    feed(who(a) + " → " + who(b) + (cross ? ' <span class="tagi">[cross-team]</span>' : "") + ": " + esc(line));
     S.talks.push({ a: a, b: b, end: S.simMin + rand(4, 8) });
   }
-  function updateTalks() { S.talks = S.talks.filter((t) => { if (S.simMin >= t.end) {[t.a, t.b].forEach((p) => { if (!p.busy && !p.walking) p.status = "working"; }); return false; } return true; }); }
+  function updateTalks() { S.talks = S.talks.filter((t) => { if (S.simMin >= t.end) {[t.a, t.b].forEach((p) => { p.talkWith = null; if (!p.busy && !p.walking) p.status = "working"; }); return false; } return true; }); }
   function maybeConversation(dm) {
     if (S.talks.length >= 5 || Math.random() > dm * 0.035) return;
     const free = S.people.filter((p) => !p.busy && !p.walking && p.status === "working");
@@ -440,8 +542,16 @@
     for (let i = 0; i < n; i++) { const c = i % cols, rr = Math.floor(i / cols); out.push({ x: x0 + (x1 - x0) * (cols === 1 ? 0.5 : c / (cols - 1)), y: y0 + (y1 - y0) * (rows === 1 ? 0.5 : rr / (rows - 1)) }); }
     return out;
   }
-  function gather(people, rm) { const seats = seatsInRoom(rm, people.length), lbl = rm.label.split(" ")[0]; people.forEach((p, i) => { p.busy = true; goTo(p, { x: seats[i].x, y: seats[i].y }, "meeting", lbl); }); }
-  function disperse(people) { people.forEach((p) => { p.busy = false; goTo(p, { x: p.hx, y: p.hy }, "working", "desk"); }); }
+  function tableSeats(rm, n, used) {  // feet on the room's chairs and stools (after those another meeting here took), else a grid
+    let seats = [];
+    if (rm.kind === "team") { const g = teamTableGeom(rm); for (let s = g.x + 8; s < g.x + g.w - 4; s += 16) seats.push({ x: s, y: g.y - 1 }, { x: s, y: g.y + g.h + 11 }); }
+    else if (rm.kind === "meeting") { const x = rm.tx * TILE + 16, y = rm.ty * TILE + rm.th * TILE / 2 - 8, w = rm.tw * TILE - 34, cx = x + w / 2; for (let s = x + 8; s < x + w - 4; s += 16) seats.push({ x: s, y: y - 1 }, { x: s, y: y + 28 }); seats.sort((a, b) => Math.abs(a.x - cx) - Math.abs(b.x - cx)); }
+    else if (rm.kind === "cafeteria") { const tx = rm.tx * TILE + rm.tw * TILE / 2 + 6, ty = (rm.ty + rm.th) * TILE - 40; seats = [{ x: tx - 13, y: ty + 5 }, { x: tx + 13, y: ty + 5 }, { x: tx, y: ty - 7 }, { x: tx, y: ty + 17 }]; for (let s = rm.tx * TILE + 48; s < (rm.tx + rm.tw) * TILE - 40; s += 22) seats.push({ x: s, y: rm.ty * TILE + 40 }); }
+    seats = seats.slice(used);
+    return seats.length >= n ? seats.slice(0, n) : seatsInRoom(rm, n);
+  }
+  function gather(people, rm, used) { const seats = tableSeats(rm, people.length, used); people.forEach((p, i) => { p.busy = true; goTo(p, seats[i], "meeting"); }); }
+  function disperse(people) { people.forEach((p) => { p.busy = false; goTo(p, { x: p.hx, y: p.hy }, "working"); }); }
   function startMeeting(kind, teamId) {
     let people, label, dur, decision = null, room;
     if (kind === "standup") { room = roomById(teamId); people = S.people.filter((p) => p.team === teamId && !p.busy); label = TEAMS[teamId].name + " stand-up"; dur = 18; }
@@ -451,33 +561,44 @@
     else if (kind === "lunch") { room = roomById("cafeteria"); people = shuffle(S.people.filter((p) => !p.busy)).slice(0, randint(4, 7)); label = "Lunch"; dur = 42; }
     else if (kind === "chapter") { room = roomById("allhands"); people = S.people.filter((p) => p.chapter === teamId && !p.busy); label = (CHAPTERS[teamId] || {}).label + " chapter sync"; dur = 28; }
     else if (kind === "upskill") { room = roomById("upskilling"); people = S.people.filter((p) => p.team === "upskilling" && !p.busy); label = "Upskilling research"; dur = 40; }
-    if (!room || !people || people.length < 2) return;
-    gather(people, room);
+    if (!room || !people || people.length < 2) return false;
+    gather(people, room, S.meetings.reduce((n, m) => n + (m.room === room ? m.people.length : 0), 0));
     let lines = [];
-    if (kind === "council") { feed("Council convened — " + decision.q, "event"); const sp = shuffle(people.slice()); lines = COUNCIL_LINES.slice(0, Math.min(5, sp.length)).map((t, i) => ({ by: sp[i], text: t })); }
-    else if (kind === "upskill") { feed("Upskilling cycle started — researchers scanning for improvements", "event"); const sp = shuffle(people.slice()); const fnd = shuffle(UPSKILL_FINDINGS.slice()); lines = fnd.slice(0, Math.min(4, sp.length)).map((t, i) => ({ by: sp[i % sp.length], text: t })); }
-    else { feed(label + " in " + room.label.toLowerCase() + " (" + people.length + ")", "event"); lines = shuffle(people.slice()).slice(0, 3).map((p) => ({ by: p, text: sayLine(p, pick(people).name) })); }
+    if (kind === "council") { feed("Council convened: " + esc(decision.q), "event"); const sp = shuffle(people.slice()); lines = COUNCIL_LINES.slice(0, Math.min(5, sp.length)).map((t, i) => ({ by: sp[i], text: t })); }
+    else if (kind === "upskill") { feed("Upskilling cycle started: researchers are scanning for improvements", "event"); const sp = shuffle(people.slice()); const fnd = shuffle(UPSKILL_FINDINGS.slice()); lines = fnd.slice(0, Math.min(4, sp.length)).map((t, i) => ({ by: sp[i % sp.length], text: t })); }
+    else { feed(esc(label) + (room.team ? "" : room.kind === "cafeteria" ? " in the cafeteria" : " in all-hands") + " (" + people.length + ")", "event"); lines = shuffle(people.slice()).slice(0, 3).map((p) => ({ by: p, text: sayLine(p, pick(people).name) })); }
     if (kind === "lunch") people.forEach((p) => { p.pendingStatus = "break"; });
-    S.meetings.push({ kind: kind, label: label, room: room, people: people, decision: decision, lines: lines, nextLine: S.simMin + 4, gap: Math.max(3, dur / (lines.length + 1)), end: S.simMin + dur });
+    S.meetings.push({ kind: kind, key: teamId, label: label, room: room, people: people, decision: decision, lines: lines, nextLine: S.simMin + 4, gap: Math.max(3, dur / (lines.length + 1)), end: S.simMin + dur, last: S.simMin, t0: S.time, lastWalk: S.time, said: null });
+    return true;
   }
   function updateMeetings() {
     S.meetings = S.meetings.filter((m) => {
-      if (m.lines.length && S.simMin >= m.nextLine) { const ln = m.lines.shift(); feed('<span class="who" style="color:' + colorOf(ln.by.role) + '">' + first(ln.by.name) + "</span> (" + m.label + "): " + ln.text); m.nextLine = S.simMin + m.gap; }
+      // the clock waits while attendees walk in and 2.5 s after the last one sits (at most 20 s, as walking is real time), so every meeting visibly fills
+      const d = S.simMin - m.last; m.last = S.simMin;
+      if (m.people.some((p) => p.path.length)) m.lastWalk = S.time;
+      if (S.time - m.lastWalk < 2.5 && S.time - m.t0 < 20) { m.end += d; m.nextLine += d; }
+      if (m.lines.length && S.simMin >= m.nextLine) { const ln = m.lines.shift(); m.said = ln; feed(who(ln.by) + ' <span class="tagi">[' + esc(meetingName(m)) + "]</span>: " + esc(ln.text)); m.nextLine = S.simMin + m.gap; }
       if (S.simMin >= m.end) {
         if (m.kind === "council" && m.decision) {
-          const outcome = pick(m.decision.options), consensus = randint(4, m.people.length), conf = randint(74, 96);
-          feed("Decision: " + outcome + " — consensus " + consensus + "/" + m.people.length + ", confidence " + conf + "% — awaiting human approval", "decision");
-          S.approvals++; setTimeout(() => { if (S.approvals > 0) { S.approvals--; feed("Human approved: " + outcome, "event"); } }, randint(6000, 12000));
+          // a majority up to unanimous; the sign-off waits in sim-minutes, so pause, speed and the 23:00 reset all apply
+          const outcome = pick(m.decision.options), n = m.people.length, consensus = randint(Math.floor(n / 2) + 1, n), conf = randint(74, 96);
+          feed("Decision: " + esc(outcome) + " · consensus " + consensus + "/" + n + ", confidence " + conf + "% · awaiting your approval", "decision", true);
+          S.today.decisions++; S.pending.push({ outcome: outcome, left: randint(120, 180) });
         }
         if (m.kind === "upskill") {
-          const imp = pick(UPSKILL_IMPROVEMENTS); S.skillsAdopted++;
+          const imp = pick(UPSKILL_IMPROVEMENTS); S.skillsAdopted++; S.today.improvements++;
           S.people.forEach((p) => { if (p.team !== "upskilling") p.rate = Math.min(p.rate * 1.04, 3); });
-          feed('Upskilling: "' + imp + '" rolled out to all squads (improvement #' + S.skillsAdopted + ")", "decision");
+          feed('Upskilling: "' + esc(imp) + '" rolled out to all squads (improvement #' + S.skillsAdopted + ")", "decision");
         }
         disperse(m.people); return false;
       }
       return true;
     });
+  }
+  function tickApprovals(dm) { S.pending.slice().forEach((d) => { d.left -= dm; if (d.left <= 0) signOff(d, "Auto-approved (no response)"); }); }
+  function signOff(d, how) {
+    const i = S.pending.indexOf(d); if (i < 0) return;
+    S.pending.splice(i, 1); feed(how + ": " + esc(d.outcome), "decision", true);
   }
   function schedule() {
     if (S.simMin >= S.nextStandup) { const t = ["atlas", "nova", "orion"]; startMeeting("standup", t[S.standupIdx++ % 3]); S.nextStandup += 70; }
@@ -487,78 +608,197 @@
     if (S.simMin >= S.nextUpskill) { startMeeting("upskill"); S.nextUpskill += 12 * 60; }  // automatic, every 12 sim-hours
     if (!S.lunchDone && S.simMin >= 12 * 60 + 30) { startMeeting("lunch"); S.lunchDone = true; }
   }
+  function newDay() {  // recap, end what still runs (its absolute end minute would never come), then fade into the morning
+    const t = S.today, n = (c, w) => c + " " + w + (c === 1 ? "" : "s");
+    feed("Day " + S.day + " wrapped: " + t.shipped + " shipped · " + n(t.decisions, "decision") + " · " + n(t.improvements, "improvement") + " · " + t.requests + " of your requests done", "event");
+    S.meetings.forEach((m) => disperse(m.people)); S.meetings = [];
+    S.talks.forEach((k) => [k.a, k.b].forEach((p) => { p.talkWith = null; if (!p.busy && !p.walking) p.status = "working"; })); S.talks = [];
+    S.simMin = 9 * 60; S.day++; S.lunchDone = false; S.nextStandup = 9 * 60 + 25; S.nextReview = 9 * 60 + 80; S.nextDecision = 9 * 60 + 140; S.nextChapter = 9 * 60 + 55; S.nextUpskill = 9 * 60 + 30;
+    S.today = { shipped: 0, decisions: 0, improvements: 0, requests: 0 }; S.dayFade = reduceMotion.matches ? 0 : 1.2;
+    feed("— Day " + S.day + " begins —", "event");
+  }
 
   // ---------- DOM ----------
   const clockStr = (min) => { min = ((Math.floor(min) % 1440) + 1440) % 1440; const h = Math.floor(min / 60), m = Math.floor(min % 60); return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m; };
-  let lastMin = -1;
-  function domTick() {
-    if (Math.floor(S.simMin) !== lastMin) { lastMin = Math.floor(S.simMin); $("clock").textContent = clockStr(S.simMin); }
-    let working = 0, review = 0, testing = 0, meeting = 0;
-    S.people.forEach((p) => { if (p.status === "meeting") meeting++; else if (p.status === "break") {} else if (p.role === "reviewer") review++; else if (p.role === "qa" || p.role === "qa_lead") testing++; else working++; });
-    $("board").innerHTML = stat(working, "on task") + stat(review, "review") + stat(testing, "testing") + stat(meeting, "meeting", "warn") + stat(S.shippedToday, "shipped", "ok");
-    const ap = $("approvals"); ap.textContent = "approvals · " + S.approvals; ap.classList.toggle("zero", S.approvals === 0);
-    const lnd = $("lnd"); if (lnd) lnd.textContent = "L&D · " + S.skillsAdopted;
-    const qc = $("queueCount"); if (qc) qc.textContent = S.chatQueue.length ? S.chatQueue.length + " queued" : "";
-    if (S.selectedKind === "person" && S.byId[S.selected]) renderPersonInspector(S.byId[S.selected]);
+  const CHIPS = { work: "stWork", review: "stReview", test: "stTest", meet: "stMeet", break: "stBreak" };
+  const BACK = '<button type="button" class="btn ghost sm insp-back" data-back>← Everyone</button>';
+  const ROTATION = ["atlas", "nova", "orion"];
+  const short = (t) => t === "upskilling" ? "L&D" : TEAMS[t].name.replace(/^Team /, "");
+  const standupTarget = () => S.filter !== "all" ? S.filter : S.selectedKind === "team" ? S.selected : ROTATION[S.standupIdx % 3];
+  let nextPanel = 0;  // performance.now() of the next list refresh (0 = next frame); S.time stops while paused
+  function domTick() {  // every frame, but each write happens only when its value changed
+    setText($("clock"), "Day " + S.day + " · " + clockStr(S.simMin) + (S.auto ? "" : " · paused"));
+    const n = { work: 0, review: 0, test: 0, meet: 0, break: 0 }, k = S.pending.length, ap = $("approvals"), lnd = $("lnd");
+    S.people.forEach((p) => { n[statusKind(p)]++; });
+    Object.keys(CHIPS).forEach((s) => setText($(CHIPS[s]), n[s]));
+    setText($("stShip"), S.today.shipped); setProp($("stBreak").parentNode, "hidden", !n.break);
+    setText(lnd.firstElementChild, S.skillsAdopted); lnd.classList.toggle("zero", !S.skillsAdopted);
+    // aria-disabled, not disabled: disabling the focused button would drop keyboard focus to <body>
+    setText(ap.firstElementChild, k); ap.classList.toggle("zero", !k); setProp(ap, "ariaDisabled", String(!k));
+    setProp(ap, "title", k ? "Click to approve: " + S.pending[0].outcome : "Council decisions waiting for your sign-off");
+    setProp(document, "title", (k ? "(" + k + ") " : "") + (S.auto ? "" : "Paused · ") + "AI Dev Team · Office");
+    const p = S.selectedKind === "person" && S.byId[S.selected];
+    if (p) { if ($("inspector").dataset.ticket === p.ticket) fillPerson(p); else renderInspector(); }
+    const now = performance.now();
+    if (now >= nextPanel) { nextPanel = now + 500; refreshPanel(); }
   }
-  const stat = (n, l, c) => '<div class="stat ' + (c || "") + '"><b>' + n + "</b><span>" + l + "</span></div>";
-  function feed(text, kind) { const ul = $("feed"), li = document.createElement("li"); li.innerHTML = '<span class="ts">' + clockStr(S.simMin) + "</span><span class=\"" + (kind ? "kind-" + kind : "") + "\">" + text + "</span>"; ul.insertBefore(li, ul.firstChild); while (ul.children.length > 70) ul.removeChild(ul.lastChild); }
+  function refreshPanel() {  // 2 Hz: list statuses in place, header labels, and a team/room card only when what it shows changed
+    const box = $("inspector"), a = document.activeElement;
+    if (S.selectedKind === "team" || S.selectedKind === "room") {
+      if (box.dataset.key === cardKey()) {  // same meetings: end times and last lines change in place
+        const ms = S.meetings.filter((m) => m.room === cardRoom());
+        box.querySelectorAll(".insp-now").forEach((el, i) => {
+          const m = ms[i], q = el.querySelector("[data-said]");
+          setText(el.firstChild, "Now · ends " + clockStr(m.end));
+          if (q) { setText(q.firstChild, first(m.said.by.name) + ":"); setText(q.lastChild, " " + m.said.text); }
+        });
+      } else if ((!box.contains(a) || a === box) && !box.querySelector(":active")) renderInspector();  // not under a focused row (a screen reader would re-read it) or a press (Safari doesn't focus a clicked button, so its click would be lost)
+    }
+    box.querySelectorAll(".roster-row[data-id]").forEach((row) => {
+      const p = S.byId[row.dataset.id], dot = row.querySelector(".statusdot"), cls = "statusdot s-" + statusKind(p);
+      setText(row.querySelector(".st"), statusWord(p)); if (dot.className !== cls) dot.className = cls;
+    });
+    setText($("btnStandup"), "Stand-up · " + short(standupTarget()));
+    const council = S.meetings.some((m) => m.kind === "council"), bc = $("btnCouncil");
+    setProp(bc, "ariaDisabled", String(council)); setProp(bc, "title", council ? "Council in session" : "Convene the leadership council to decide an open question");
+    const held = S.chatQueue.length + new Set(S.people.flatMap((q) => q.inbox.map((it) => it.req))).size;
+    setText($("queueCount"), held ? held + " waiting" + (S.auto ? "" : " · paused") : "");
+  }
+  const cardRoom = () => S.selectedKind === "room" ? roomById(S.selected) : S.selectedKind === "team" && ROOMS_DEF.find((r) => r.team === S.selected);
+  function cardKey() {  // what a team or room card shows: its meetings and, for a room, who is in it (refreshPanel updates times and lines)
+    const rm = cardRoom();
+    if (!rm) return "";
+    return S.selected + S.meetings.filter((m) => m.room === rm).map((m) => "|" + m.label + m.people.length + !!m.said).join("") +
+      (S.selectedKind === "room" ? "|" + S.people.filter((p) => inRoom(p.x, p.y, rm)).map((p) => p.id).join() : "");
+  }
+  function feed(html, kind, say) {  // html = literal markup + esc()'d text; say = also announce it (decisions, sign-offs, completions)
+    const ul = $("feed"), li = document.createElement("li");
+    li.className = "kind-" + (kind || "talk");
+    li.innerHTML = '<span class="ts">' + clockStr(S.simMin) + '</span><span class="msg">' + html + "</span>";
+    ul.insertBefore(li, ul.firstChild);
+    let n = ul.lastElementChild;  // keep 250 lines, but never drop your own lines or errors
+    while (ul.children.length > 250 && n) { const prev = n.previousElementSibling; if (!/kind-(you|error)/.test(n.className)) n.remove(); n = prev; }
+    if (say) $("announce").textContent = li.lastChild.textContent;  // a new text node, so a repeated line is announced again
+    return li;
+  }
   const seniority = (y) => y >= 16 ? "Director" : y >= 12 ? "Principal" : y >= 8 ? "Staff" : y >= 5 ? "Senior" : "Mid";
-  function renderInspector() { if (S.selectedKind === "person" && S.byId[S.selected]) return renderPersonInspector(S.byId[S.selected]); if (S.selectedKind === "room") return renderRoomInspector(S.selected); if (S.selectedKind === "team") return renderTeamInspector(S.selected); renderRoster(); }
-  function renderPersonInspector(p) {
-    $("inspector").innerHTML =
-      '<div class="insp-name"><span class="insp-av" style="background:' + colorOf(p.role) + '">' + initials(p.name) + "</span>" + p.name + "</div>" +
-      '<div class="insp-role">' + (ROLES[p.role] || {}).label + " · " + TEAMS[p.team].name + " · " + (CHAPTERS[p.chapter] || {}).label + " chapter</div>" +
-      '<div class="insp-row"><span class="tag">' + p.years + " yrs</span><span class=\"tag\">" + seniority(p.years) + "</span><span class=\"tag\" style=\"border-color:" + (CHAPTERS[p.chapter] || {}).color + "\">" + (p.id === (CHAPTERS[p.chapter] || {}).lead ? "chapter lead" : "lead · " + first((S.byId[(CHAPTERS[p.chapter] || {}).lead] || { name: "—" }).name)) + "</span><span class=\"tag\">" + statusWord(p) + "</span></div>" +
-      '<div class="insp-task"><div class="lbl">' + p.ticket + " · assigned work</div><div class=\"val\">" + p.task + "</div>" +
-      '<div class="insp-bar"><i style="width:' + Math.min(100, p.progress).toFixed(0) + '%"></i></div><div class="insp-role" style="margin-top:6px">' + Math.min(100, p.progress).toFixed(0) + "% complete</div></div>" +
-      '<div class="insp-bio">' + p.bio + "</div>";
+  const FOCUS_KEYS = ["id", "room", "back", "target"];  // a re-render puts focus back on the same control
+  function renderInspector() {
+    const box = $("inspector"), a = document.activeElement, k = box.contains(a) && FOCUS_KEYS.find((f) => a.dataset[f] !== undefined);
+    if (S.selectedKind === "person" && S.byId[S.selected]) renderPersonInspector(S.byId[S.selected]);
+    else if (S.selectedKind === "room") renderRoomInspector(S.selected);
+    else if (S.selectedKind === "team") renderTeamInspector(S.selected);
+    else renderRoster();
+    box.dataset.key = cardKey();
+    if (k) (box.querySelector("[data-" + k + '="' + a.dataset[k] + '"]') || box).focus();
   }
-  function renderRoomInspector(id) {
-    const rm = roomById(id), here = S.people.filter((p) => p.x >= rm.tx * TILE && p.x <= (rm.tx + rm.tw) * TILE && p.y >= rm.ty * TILE && p.y <= (rm.ty + rm.th) * TILE);
-    const purpose = rm.kind === "cafeteria" ? "Breaks, coffee & casual cross-team talk." : rm.kind === "lounge" ? "Reading nook & downtime." : rm.team ? TEAMS[rm.team].name + "'s room — desks + its own stand-up table." : "Shared all-hands — cross-team design & architecture.";
-    $("inspector").innerHTML = '<div class="insp-name">' + rm.label + "</div><div class=\"insp-role\">" + purpose + "</div><div class=\"insp-row\"><span class=\"tag\">" + here.length + " here now</span></div><div style=\"margin-top:10px\">" + (here.length ? here.map(rosterRow).join("") : '<div class="insp-role">Empty right now.</div>') + "</div>";
-    wireRows();
+  function renderPersonInspector(p) {  // once per selection and ticket; fillPerson keeps it current in place
+    const ch = CHAPTERS[p.chapter] || {}, lead = S.byId[ch.lead], c = colorOf(p.role), box = $("inspector");
+    box.innerHTML = '<div class="insp-top">' + BACK + '<button type="button" class="btn sm" data-target="person:' + p.id + '">Instruct ' + esc(first(p.name)) + "</button></div>" +
+      '<h2 class="insp-name"><span class="insp-av" aria-hidden="true" style="background:' + c + ";color:" + inkOn(c) + '">' + esc(initials(p.name)) + "</span>" + esc(p.name) + "</h2>" +
+      '<p class="insp-role">' + esc((ROLES[p.role] || {}).label + " · " + TEAMS[p.team].name + " · " + ch.label + " chapter") + "</p>" +
+      '<div class="insp-row"><span class="tag">' + p.years + " yrs</span>" + (p.team === "leadership" ? "" : '<span class="tag">' + seniority(p.years) + "</span>") +
+      '<span class="tag"><i class="sw" style="background:' + ch.color + '"></i>' + (p.id === ch.lead ? "chapter lead" : "lead · " + esc(lead ? first(lead.name) : "none")) + '</span><span class="tag" data-f="status"></span></div>' +
+      '<div class="insp-task"><div class="lbl" data-f="ticket"></div><div class="val" data-f="task"></div><div class="insp-bar"><i data-f="bar"></i></div><div class="insp-pct" data-f="pct"></div></div>' +
+      '<p class="insp-bio">' + esc(p.bio) + "</p>";
+    box.dataset.ticket = p.ticket; fillPerson(p);
+  }
+  function fillPerson(p) {  // task text goes in as text, never as markup
+    const box = $("inspector"), f = (k) => box.querySelector('[data-f="' + k + '"]'), pct = Math.min(100, p.progress).toFixed(0) + "%", bar = f("bar"), m = p.busy && !p.path.length && meetingOf(p);
+    setText(f("status"), m ? (m.kind === "lunch" ? "at lunch" : "in " + m.label) : statusWord(p));
+    setText(f("ticket"), p.ticket + " · " + (p.req ? "your request" : "assigned work"));
+    setText(f("task"), p.task); setProp(f("task"), "title", p.task);
+    setText(f("pct"), pct + " complete"); if (bar.style.width !== pct) bar.style.width = pct;
+  }
+  const nowBlock = (rm) => S.meetings.filter((m) => m.room === rm).map((m) => '<div class="insp-task insp-now"><div class="lbl">Now · ends ' + clockStr(m.end) + '</div><div class="val">' + esc(m.label) + " · " + m.people.length + " people</div>" +
+    (m.decision ? '<p class="insp-q">Question: ' + esc(m.decision.q) + "</p>" : "") + (m.said ? '<p class="insp-q" data-said><b>' + esc(first(m.said.by.name)) + ":</b><span> " + esc(m.said.text) + "</span></p>" : "") + "</div>").join("");
+  function renderRoomInspector(id) {  // the shared rooms; squad rooms open their team card
+    const rm = roomById(id), here = S.people.filter((p) => inRoom(p.x, p.y, rm));
+    $("inspector").innerHTML = BACK + '<h2 class="insp-name">' + esc(rm.label) + '</h2><p class="insp-role">' + (rm.kind === "cafeteria" ? "Breaks, coffee and casual cross-team talk." : "Shared all-hands: cross-team design and architecture reviews, chapter syncs.") + "</p>" + nowBlock(rm) +
+      '<div class="insp-row"><span class="tag">' + here.length + ' here now</span></div><div class="insp-list">' + (here.length ? here.map(rosterRow).join("") : '<p class="insp-hint">Empty right now.</p>') + "</div>";
   }
   function renderTeamInspector(team) {
-    const members = S.people.filter((p) => p.team === team);
-    $("inspector").innerHTML = '<div class="insp-name"><span class="insp-av" style="background:' + TEAM_COLORS[team] + '">' + TEAMS[team].name.slice(0, 2).toUpperCase() + "</span>" + TEAMS[team].name + "</div><div class=\"insp-role\">" + members.length + " people · walled section with its own stand-up table</div><div style=\"margin-top:10px\">" + members.map(rosterRow).join("") + "</div>";
-    wireRows();
+    const members = S.people.filter((p) => p.team === team), c = TEAM_COLORS[team], name = TEAMS[team].name;
+    $("inspector").innerHTML = '<div class="insp-top">' + BACK + '<button type="button" class="btn sm" data-target="team:' + team + '">Instruct ' + esc(name) + "</button></div>" +
+      '<h2 class="insp-name"><span class="insp-av" aria-hidden="true" style="background:' + c + ";color:" + inkOn(c) + '">' + esc(name.replace(/^Team /, "").slice(0, 2).toUpperCase()) + "</span>" + esc(name) + "</h2>" +
+      '<p class="insp-role">' + members.length + " people · walled room with its own stand-up table</p>" + nowBlock(ROOMS_DEF.find((r) => r.team === team)) +
+      '<div class="insp-list">' + members.map(rosterRow).join("") + "</div>";
   }
   function renderRoster() {
-    const order = ["leadership", "atlas", "nova", "orion", "platform"];
-    $("inspector").innerHTML = '<div class="insp-name" style="font-size:13px">Everyone &amp; their work</div><div class="insp-role" style="margin-bottom:8px">' + S.people.length + " people · click a desk, a person, or a room" + "</div>" +
-      order.map((tid) => '<div class="roster-team"><div class="rt-name" style="color:' + TEAM_COLORS[tid] + '">' + TEAMS[tid].name + "</div>" + S.people.filter((p) => p.team === tid).map(rosterRow).join("") + "</div>").join("");
-    wireRows();
+    $("inspector").innerHTML = '<h2 class="eyebrow">Everyone &amp; their work</h2><p class="insp-hint">' + S.people.length + " people · pick someone here or on the floor</p>" +
+      Object.keys(TEAMS).map((t) => '<div class="roster-team"><h3 class="rt-name" style="--team:' + TEAM_COLORS[t] + '">' + esc(TEAMS[t].name) + "</h3>" + S.people.filter((p) => p.team === t).map(rosterRow).join("") + "</div>").join("") +
+      '<div class="roster-team"><h3 class="rt-name">Rooms</h3>' + ROOMS_DEF.map((rm) => '<button type="button" class="roster-row" data-room="' + rm.id + '"><span class="rr-name">' + esc(rm.label) + "</span></button>").join("") + "</div>";
   }
-  const rosterRow = (p) => '<div class="roster-row" data-id="' + p.id + '"><span class="roster-av" style="background:' + colorOf(p.role) + '">' + initials(p.name) + '</span><span class="rr-name">' + first(p.name) + '</span><span class="rr-meta"><span class="statusdot ' + statusKindClass(p) + '"></span>' + statusWord(p) + "</span></div>";
-  function wireRows() { Array.prototype.forEach.call(document.querySelectorAll(".roster-row"), (row) => row.addEventListener("click", () => selectPerson(row.getAttribute("data-id")))); }
+  function rosterRow(p) {
+    const c = colorOf(p.role), m = matches(p);
+    return '<button type="button" class="roster-row' + (m ? "" : " dim") + '" data-id="' + p.id + '"><span class="roster-av" aria-hidden="true" style="background:' + c + ";color:" + inkOn(c) + '">' + esc(initials(p.name)) + '</span><span class="rr-name">' + esc(first(p.name)) +
+      '</span><span class="rr-meta"><span class="statusdot s-' + statusKind(p) + '"></span><span class="st">' + esc(statusWord(p)) + "</span></span>" + (m ? "" : '<span class="sr-only">, not in the highlight</span>') + "</button>";
+  }
 
   // ---------- interactions ----------
   const inRoom = (x, y, rm) => x >= rm.tx * TILE && x <= (rm.tx + rm.tw) * TILE && y >= rm.ty * TILE && y <= (rm.ty + rm.th) * TILE;
-  function toLogical(e) { const b = canvas.getBoundingClientRect(); return { x: (e.clientX - b.left) / (b.width / LOGW), y: (e.clientY - b.top) / (b.height / LOGH) }; }
-  function personAt(lx, ly) { let best = null, bd = 13; S.people.forEach((p) => { const d = Math.hypot(p.x - lx, p.y - ly - 10); if (d < bd) { bd = d; best = p; } }); return best; }
+  const roomAt = (x, y) => ROOMS_DEF.find((rm) => inRoom(x, y, rm));
+  function toLogical(e) { const b = canvas.getBoundingClientRect(), t = viewXform(), d = canvas.width / b.width; return { x: ((e.clientX - b.left) * d - t.tx) / t.s, y: ((e.clientY - b.top) * d - t.ty) / t.s }; }
+  // dimmed (filtered-out) people take no hover or clicks
+  function personAt(lx, ly) { let best = null, bd = 13; S.people.forEach((p) => { if (!matches(p)) return; const d = Math.hypot(p.x - lx, p.y - ly - 10); if (d < bd) { bd = d; best = p; } }); return best; }
   function onClick(e) {
     const { x, y } = toLogical(e), p = personAt(x, y);
     if (p) return selectPerson(p.id);
-    const rm = ROOMS_DEF.find((rr) => inRoom(x, y, rr));
-    if (rm) { if (rm.team) { S.selected = rm.team; S.selectedKind = "team"; } else { S.selected = rm.id; S.selectedKind = "room"; } return renderInspector(); }
-    S.selected = null; S.selectedKind = null; renderInspector();
+    const rm = roomAt(x, y);
+    return rm ? selectRoom(rm) : clearSelection();
   }
-  function onHover(e) { const { x, y } = toLogical(e); S.hover = personAt(x, y); canvas.style.cursor = S.hover ? "pointer" : "default"; }
-  function selectPerson(id) { S.selected = id; S.selectedKind = "person"; renderInspector(); }
+  function selectPerson(id) { S.selected = id; S.selectedKind = "person"; focusPersonOnFloor(S.byId[id]); renderInspector(); }
+  function selectRoom(rm) { if (rm.team) { S.selected = rm.team; S.selectedKind = "team"; } else { S.selected = rm.id; S.selectedKind = "room"; } renderInspector(); }
+  function clearSelection() { S.selected = null; S.selectedKind = null; renderInspector(); }
+  function backToRoster() {  // focus lands on the row of whatever was open
+    const prev = S.selected; clearSelection();
+    ($("inspector").querySelector('[data-id="' + prev + '"], [data-room="' + prev + '"]') || $("inspector")).focus();
+  }
+  function wireFloor() {
+    // refit next frame: stacked, the wrapper's height follows the canvas, and resizing it inside the callback is a ResizeObserver loop
+    new ResizeObserver(() => requestAnimationFrame(fit)).observe($("floorwrap"));
+    // one pointer drags the zoomed floor, two pinch; a press that panned or pinched doesn't also click
+    const pts = new Map(); let moved = false;
+    canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY }); if (pts.size === 1) moved = false; });
+    canvas.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "mouse") S.mouse = { clientX: e.clientX, clientY: e.clientY };
+      const pt = pts.get(e.pointerId); if (!pt) return;
+      if (pts.size === 2) {
+        const [a, b] = pts.values(), d0 = Math.hypot(a.x - b.x, a.y - b.y); pt.x = e.clientX; pt.y = e.clientY;
+        const mid = toLogical({ clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 });
+        if (d0) zoomBy(Math.hypot(a.x - b.x, a.y - b.y) / d0, mid.x, mid.y); moved = true; return;
+      }
+      if (S.view.z > 1 && (moved || Math.hypot(e.clientX - pt.x0, e.clientY - pt.y0) > 4)) {
+        const f = canvas.width / canvas.getBoundingClientRect().width / viewXform().s;  // CSS px → logical px
+        S.view.cx -= (e.clientX - pt.x) * f; S.view.cy -= (e.clientY - pt.y) * f; setZoom(S.view.z); moved = true;
+      }
+      pt.x = e.clientX; pt.y = e.clientY;
+    });
+    const up = (e) => pts.delete(e.pointerId);
+    canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
+    canvas.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") S.mouse = null; });
+    canvas.addEventListener("click", (e) => { if (!moved) onClick(e); });
+    canvas.addEventListener("dblclick", (e) => { const q = toLogical(e), rm = roomAt(q.x, q.y); if (rm) fitRoom(rm); });
+    // in the stacked layout a plain wheel scrolls the page; ctrl+wheel (trackpad pinch) always zooms
+    canvas.addEventListener("wheel", (e) => { if (STACKED.matches && !e.ctrlKey) return; e.preventDefault(); const q = toLogical(e); zoomBy(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), q.x, q.y); }, { passive: false });
+    $("zoomIn").addEventListener("click", () => zoomBy(Math.SQRT2)); $("zoomOut").addEventListener("click", () => zoomBy(Math.SQRT1_2)); $("zoomFit").addEventListener("click", fitFloor);
+    document.addEventListener("keydown", (e) => {  // + - 0 zoom the floor; browser zoom (with Ctrl/Cmd) and typing are left alone
+      if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      if (e.key === "+" || e.key === "=") zoomBy(Math.SQRT2); else if (e.key === "-" || e.key === "_") zoomBy(Math.SQRT1_2); else if (e.key === "0") fitFloor();
+    });
+    fit();
+  }
   // ---------- chat / instructions ----------
-  function buildChatTargets() {
-    let html = '<option value="all">Everyone (whole org)</option>';
-    ["leadership", "atlas", "nova", "orion", "platform", "upskilling"].forEach((t) => { html += '<option value="team:' + t + '">Team · ' + TEAMS[t].name + "</option>"; });
-    S.people.forEach((p) => { html += '<option value="person:' + p.id + '">' + p.name + " · " + (ROLES[p.role] || {}).label + "</option>"; });
-    $("chatTarget").innerHTML = html;
+  function buildChatTargets() {  // squads first and preselected: a slip of the default must not rewrite all 33 tasks
+    const opt = (v, t) => '<option value="' + v + '">' + esc(t) + "</option>", teams = Object.keys(TEAMS);
+    $("chatTarget").innerHTML = '<optgroup label="Squads">' + teams.map((t) => opt("team:" + t, TEAMS[t].name + " (" + recipients("team:" + t).length + ")")).join("") + opt("all", "Everyone (all " + S.people.length + " drop their task)") + "</optgroup>" +
+      teams.map((t) => '<optgroup label="' + esc(TEAMS[t].name) + '">' + recipients("team:" + t).map((p) => opt("person:" + p.id, p.name + " · " + (ROLES[p.role] || {}).label)).join("") + "</optgroup>").join("");
+    $("chatTarget").value = "team:atlas"; onTarget();
   }
   function targetLabel(t) {
     if (t === "all") return "Everyone";
-    if (t.indexOf("team:") === 0) return "Team " + TEAMS[t.slice(5)].name;
-    if (t.indexOf("person:") === 0) { const p = S.byId[t.slice(7)]; return p ? first(p.name) : "someone"; }
-    return t;
+    if (t.indexOf("team:") === 0) return TEAMS[t.slice(5)].name;
+    const p = S.byId[t.slice(7)]; return p ? first(p.name) : "someone";
   }
   function recipients(t) {
     if (t === "all") return S.people.slice();
@@ -566,100 +806,235 @@
     if (t.indexOf("person:") === 0) { const p = S.byId[t.slice(7)]; return p ? [p] : []; }
     return [];
   }
+  function onTarget() { const v = $("chatTarget").value, n = recipients(v).length; $("chatSend").textContent = "Send to " + (n === 1 ? targetLabel(v) : n); }  // says how many it interrupts
+  let statusMsg = null;  // the latest message: the status line follows only this one
+  function setStatus(html, cls, title) { const el = $("chatStatus"); el.className = "chatstatus" + (cls ? " " + cls : ""); el.innerHTML = html; el.title = title || ""; }
   function sendChat() {
-    const input = $("chatInput"), text = (input.value || "").trim();
+    const input = $("chatInput"), prio = $("chatPriority"), text = input.value.trim();
     if (!text) return;
-    const msg = { target: $("chatTarget").value, text: text, prio: !!($("chatPriority") && $("chatPriority").checked) };
+    const msg = statusMsg = { target: $("chatTarget").value, text: text, prio: prio.checked };
+    msg.li = feed('<span class="who">You</span> → ' + esc(targetLabel(msg.target)) + ": " + esc(text) + ' <span class="tagi st">' + (S.auto ? "queued" : "waiting · paused") + "</span>", "you");
     if (msg.prio) S.chatQueue.unshift(msg); else S.chatQueue.push(msg);
-    feed('<span class="who">You</span> → ' + targetLabel(msg.target) + ": " + text + ' <span class="ts">[queued]</span>');
-    input.value = "";
+    if (!S.auto) setStatus("Waiting · paused. It goes out when you press Run.");
+    input.value = ""; prio.checked = false; nextPanel = 0;  // Urgent is a per-message choice
   }
-  function deliverChat(dt) {
-    S.deliverTimer -= dt;
-    if (S.deliverTimer > 0 || S.chatQueue.length === 0) return;
-    S.deliverTimer = 1.2;
-    const msg = S.chatQueue.shift(), recips = recipients(msg.target);
-    recips.forEach((p) => {
-      p.fromUser = true; p.task = msg.text; p.ticket = "DT-" + (++S.ticketSeq);
-      p.progress = rand(1, 6); p.status = "starting"; p.startTimer = rand(1, 2); p.activity = "on your request";
-      S.envelopes.push({ sx: LOGW / 2, sy: 2 * TILE, tx: p.x, ty: p.y - 16, t: 0, dur: 1.2 });
-    });
-    feed('<span class="who">You</span> → ' + targetLabel(msg.target) + " (" + recips.length + ") — delivered: " + msg.text, "event");
-    askClaude(msg, recips);
+  function deliverChat() {
+    if (!S.auto) return;  // pause holds deliveries and AI calls
+    while (S.chatQueue.length) {
+      const msg = S.chatQueue.shift(), recips = recipients(msg.target), req = { text: msg.text, target: msg.target, total: recips.length, done: 0, li: msg.li };
+      let later = 0;
+      recips.forEach((p, i) => {
+        if (!p.req) startRequest(p, req);
+        else if (msg.prio) { p.inbox.unshift({ req: p.req, progress: p.progress, ticket: p.ticket }); startRequest(p, req); }  // the interrupted request waits with its progress
+        else { p.inbox.push({ req: req }); later++; }
+        sendEnvelope(LOGW / 2, 2 * TILE, p.x, p.y - 16, i * 0.15);
+      });
+      const queued = later ? " · " + later + " after your earlier request" : "";
+      setText(msg.li.querySelector(".st"), "delivered to " + recips.length + queued);
+      const asking = askClaude(msg, recips);
+      if (msg === statusMsg) setStatus("Delivered to " + esc(targetLabel(msg.target)) + (recips.length > 1 ? " (" + recips.length + ")" : "") + queued + (asking ? " · " + esc(first(recips[0].name)) + " is replying" : " · AI replies are off"), asking ? "pending" : "");
+      nextPanel = 0;
+    }
+  }
+  function startRequest(p, req, item) {  // item: a request coming back from the inbox, with its ticket and progress if it was interrupted
+    p.req = req; p.task = req.text; p.ticket = item && item.ticket || "DT-" + (++S.ticketSeq); p.progress = item && item.progress || rand(1, 6);
+    p.activity = "on your request";
+    if (!p.busy && !p.walking) { p.status = "starting"; p.startTimer = rand(1, 2); }
   }
 
   // ---------- real replies via office/server.py: Claude (plan or API key) or Hermes, with fallbacks ----------
   const CLAUDE_KEY = "office.claude";
   // setting -> element id; saved per browser, sent with every request
   const FIELDS = { mode: "claudeMode", model: "claudeModel", effort: "claudeEffort", provider: "hermesProvider", hermesModel: "hermesModel", fallback: "claudeFallback" };
-  let HERMES = {};
-  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const SAFE_ID = /^[A-Za-z0-9][\w.:\/@-]{0,99}$/;  // server.py's rule: it rejects the whole request for any other id
+  const AI_HINT = {
+    off: "Replies off. The team is simulated.",
+    subscription: "Uses your Claude plan through the claude CLI. No per-message charge; counts toward plan limits.",
+    api: "Bills your Anthropic API key per message. Higher thinking is slower and costs more.",
+    hermes: "Uses Hermes with the provider above. API-key providers bill per message.",
+  };
+  const FAIL_HINTS = [[/Claude Code CLI not found/, "The claude CLI isn't installed."], [/not logged in|log in|\/login/i, "Not signed in: run claude once (Claude plan) or hermes auth add <provider> (Hermes)."], [/Hermes Agent not found/, "Hermes isn't installed."],
+    [/usage limit|rate limit|429/i, "Usage or rate limit reached."], [/ANTHROPIC_API_KEY is not set/, "No API key: set ANTHROPIC_API_KEY in office/.env."]];
+  let HERMES = {}, AI = null;  // AI = the server's config; stays null on file:// or without office/server.py
+  const modelName = (m) => m.replace("claude-", "").replace(/-(\d)-(\d)$/, " $1.$2");
+  const billed = (l) => l + (/API|OpenRouter/.test(l) ? " (billed)" : "");  // API keys (Claude API too) and OpenRouter bill per message; plans don't
+  // the server's route label in the settings' words: "Claude plan · opus 5.5", "ChatGPT plan · gpt-6-sol"
+  function routeName(label) { const [a, b, c] = label.split(" · "); return a === "hermes" ? ((HERMES[b] || {}).label || b) + (c && c !== "its default model" ? " · " + c : "") : c + " · " + modelName(a); }
+  const splitFail = (f) => { const i = f.indexOf(": "); return i > 0 ? [routeName(f.slice(0, i)), f.slice(i + 2)] : ["", f]; };
   function fillSel(id, values, labels) { $(id).innerHTML += values.map((v) => '<option value="' + esc(v) + '">' + esc(labels ? labels[v] : v) + "</option>").join(""); }
   function loadClaudeConfig() {
-    fetch("/api/claude/config").then((r) => r.json()).then((cfg) => {
-      HERMES = cfg.hermes_providers;
-      fillSel("claudeMode", cfg.modes, { subscription: "Claude plan", api: "Claude API", hermes: "Hermes" });
-      fillSel("claudeModel", cfg.models, Object.fromEntries(cfg.models.map((m) => [m, m.replace("claude-", "").replace(/-(\d)-(\d)$/, " $1.$2")])));
-      fillSel("claudeEffort", cfg.efforts, null);
-      fillSel("hermesProvider", Object.keys(HERMES), Object.fromEntries(Object.entries(HERMES).map(([k, v]) => [k, v.label])));
-      if (cfg.fallbacks.length) { $("fallbackText").textContent = "fall back to " + cfg.fallbacks.join(" → "); $("fallbackRow").hidden = false; }
-      const saved = Object.assign({}, cfg.defaults, JSON.parse(localStorage.getItem(CLAUDE_KEY) || "{}"));
-      Object.entries(FIELDS).forEach(([k, id]) => {
-        const el = $(id);
-        if (el.type === "checkbox") el.checked = saved[k] !== false;
-        else { el.value = saved[k] || ""; if (el.tagName === "SELECT" && !el.value) el.value = cfg.defaults[k]; }
-      });
-      $("hermesProvider").addEventListener("change", () => { $("hermesModel").value = (HERMES[$("hermesProvider").value] || {}).model || ""; });
-      Object.values(FIELDS).forEach((id) => $(id).addEventListener("change", saveClaude));
-      showHermes();
-    }).catch(() => { $("claudeCfg").title = "Real replies are off: open the office through python3 office/server.py to enable them."; ["claudeModel", "claudeEffort"].forEach((id) => { $(id).disabled = true; }); });
+    if (location.protocol === "file:") return aiOff();  // no server behind file://; the fetch would only log a CORS error
+    fetch("/api/claude/config").then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(applyConfig, aiOff);
+  }
+  function applyConfig(cfg) {
+    AI = cfg; HERMES = cfg.hermes_providers;
+    fillSel("claudeMode", cfg.modes, { subscription: "Claude plan" + (cfg.cli_found ? "" : " · no CLI"), api: "Claude API (billed)" + (!cfg.api_key_set ? " · no key" : cfg.api_sdk ? "" : " · no SDK"), hermes: "Hermes" + (cfg.hermes_found ? "" : " · not installed") });
+    fillSel("claudeModel", cfg.models, Object.fromEntries(cfg.models.map((m) => [m, modelName(m)])));
+    fillSel("claudeEffort", cfg.efforts, null);
+    fillSel("hermesProvider", Object.keys(HERMES), Object.fromEntries(Object.entries(HERMES).map(([k, v]) => [k, billed(v.label)])));
+    const fb = cfg.fallbacks;  // short names; only "Claude plan"/"Claude API" aren't Hermes routes
+    $("fallbackText").textContent = "Fall back to " + fb.map(billed).join(" → ") + (!cfg.hermes_found && fb.every((f) => !/^Claude /.test(f)) ? " (needs Hermes: not installed)" : "");
+    let stored = {};
+    try { stored = JSON.parse(localStorage.getItem(CLAUDE_KEY)) || {}; } catch (e) { /* storage blocked or corrupt: use the defaults */ }
+    // a legacy bad id would fail every reply; "" = the saved provider's default (the server default's model may belong to another provider)
+    if (stored.hermesModel && !SAFE_ID.test(stored.hermesModel)) stored.hermesModel = "";
+    const saved = Object.assign({}, cfg.defaults, stored);
+    Object.entries(FIELDS).forEach(([k, id]) => {
+      const el = $(id);
+      if (el.type === "checkbox") el.checked = saved[k] !== false;
+      else { el.value = saved[k] || ""; if (el.tagName === "SELECT" && !el.value) el.value = cfg.defaults[k]; }
+    });
+    $("hermesProvider").addEventListener("change", () => { $("hermesModel").value = (HERMES[$("hermesProvider").value] || {}).model || ""; });
+    $("hermesModel").addEventListener("input", () => { checkHermes(); showAi(); });
+    Object.values(FIELDS).forEach((id) => $(id).addEventListener("change", saveClaude));
+    checkHermes(); showAi();
+  }
+  function aiOff() {  // no office/server.py (file://, another static server): say how to turn replies on, no empty selects
+    $("aiSummary").textContent = "AI replies off: run python3 office/server.py";
+    $("aiHint").textContent = "Replies need the local server: run python3 office/server.py, then open http://localhost:8011.";
+    $("claudeMode").disabled = true; document.querySelectorAll(".claudeonly").forEach((e) => { e.hidden = true; });
   }
   function claudeSettings() { const s = {}; Object.entries(FIELDS).forEach(([k, id]) => { const el = $(id); s[k] = el.type === "checkbox" ? el.checked : el.value.trim(); }); return s; }
-  function saveClaude() { localStorage.setItem(CLAUDE_KEY, JSON.stringify(claudeSettings())); showHermes(); }
-  function showHermes() { $("hermesCfg").hidden = $("claudeMode").value !== "hermes"; }
-  function askClaude(msg, recips) {
-    const cfg = claudeSettings();
-    if (cfg.mode === "off" || !recips.length) return;
-    // One call per delivery: the first recipient answers on behalf of the group.
-    const p = recips[0], who = recips.length === 1 ? p.name + ", the " + (ROLES[p.role] || {}).label + " on Team " + TEAMS[p.team].name : "the lead of " + targetLabel(msg.target);
-    const prompt = "You are " + who + " in an AI software dev team. The human manager gives you this instruction:\n\n" + msg.text + "\n\nReply in 2-4 sentences, in character: what you will do first and any question you have.";
-    p.activity = "thinking…";
+  function checkHermes() {
+    const el = $("hermesModel"), v = el.value.trim(), bad = !!v && !SAFE_ID.test(v), h = $("hermesHint");
+    el.setCustomValidity(bad ? "Use the model id, no spaces (e.g. gpt-6-sol)" : "");
+    setText(h, bad ? "Use the model id, no spaces (e.g. gpt-6-sol)." : ""); setProp(h, "hidden", !bad);  // change-only, or the alert re-announces on every key
+    return !bad;
+  }
+  function saveClaude() {
+    const s = claudeSettings();
+    if (!checkHermes()) s.hermesModel = "";  // never persist an id the server would reject
+    try { localStorage.setItem(CLAUDE_KEY, JSON.stringify(s)); } catch (e) { /* storage blocked or full: the choice lasts for this page */ }
+    showAi();
+  }
+  // only the fields the mode uses; the summary states the setup on one line (a second line costs the feed 17 px at 1280x720)
+  function showAi() {
+    const m = $("claudeMode").value, hermes = m === "hermes", claude = m === "subscription" || m === "api", hm = $("hermesModel").value.trim();
+    $("hermesCfg").hidden = !hermes; setProp($("hermesHint"), "hidden", !hermes || !$("hermesHint").textContent);
+    document.querySelectorAll(".claudeonly").forEach((e) => { e.hidden = !claude; });
+    $("fallbackRow").hidden = m === "off" || !AI.fallbacks.length;
+    $("aiSummary").textContent = "AI replies: " + (hermes ? "Hermes · " + ((HERMES[$("hermesProvider").value] || {}).label || "default") + (hm ? " · " + hm : "")
+      : claude ? (m === "api" ? "Claude API (billed)" : "Claude plan") + " · " + modelName($("claudeModel").value) + " · " + $("claudeEffort").value : "off");
+    $("aiHint").textContent = AI_HINT[m] + (m === "subscription" && !AI.cli_found ? " The claude CLI wasn't found on this machine." : m === "api" && !AI.api_key_set ? " No API key: set ANTHROPIC_API_KEY in office/.env." : m === "api" && !AI.api_sdk ? " The server's Python has no anthropic SDK: see README 8.3." : hermes && !AI.hermes_found ? " Hermes isn't installed." : "");
+  }
+  function askClaude(msg, recips) {  // one call per delivery, the first recipient answers for the group; false when replies are off
+    const cfg = claudeSettings(), p = recips[0], t = msg.target;
+    if (!AI || cfg.mode === "off" || !p) return false;
+    if (cfg.mode !== "hermes") cfg.provider = cfg.hermesModel = "";  // only Hermes uses them; "" = the server's defaults
+    const role = t === "all" ? "the Director of Engineering, answering for the whole org" : t.indexOf("team:") === 0 ? "the lead of " + TEAMS[t.slice(5)].name : p.name + ", the " + (ROLES[p.role] || {}).label + " on " + TEAMS[p.team].name;
+    const prompt = "You are " + role + " in an AI software dev team. The human manager gives you this instruction:\n\n" + msg.text + "\n\nReply in 2-4 sentences, in character: what you will do first and any question you have.";
+    p.awaitingReply = true; p.activity = "thinking…";
     fetch("/api/claude", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ prompt: prompt }, cfg)) })
-      .then((r) => r.json())
-      .then((res) => {
-        if (res.error) return feed("AI error: " + esc(res.error), "event");
+      .then((r) => r.json().then((res) => [r.status, res]))
+      .then(([status, res]) => {
+        p.awaitingReply = false;
+        if (res.error) return replyFailed(msg, recips, status, res.error, cfg);
         p.activity = "on your request";
-        feed('<span class="who">' + esc(first(p.name)) + "</span> → You: " + esc(res.reply) + ' <span class="ts">[' + esc(res.served_by) + "]</span>");
-        if (res.failed.length) feed("Fell back after: " + esc(res.failed.join(" | ")), "event");
+        let via = routeName(res.served_by);
+        if (res.failed.length) { const [rt, why] = splitFail(res.failed[0]); via += ", after " + rt + " failed: " + clip(why.split("\n")[0], 60); }
+        const reply = '<span class="reply">' + md(esc(res.reply)) + "</span>";
+        if (msg === statusMsg) setStatus("<b>" + esc(first(p.name)) + ":</b> " + reply + " <small>via " + esc(via) + "</small>", "reply");
+        feed(who(p) + " → You: " + reply + ' <span class="tagi">via ' + esc(via) + "</span>", "you");
       })
-      .catch((e) => feed("AI unreachable: " + esc(e.message), "event"));
+      .catch(() => { p.awaitingReply = false; noReply(msg, recips, "Server not reachable. Start python3 office/server.py.", "", ""); });
+    return true;
+  }
+  function replyFailed(msg, recips, status, err, cfg) {
+    const fails = err.split(" | "), n = fails.length, end = (t) => /[.!?…]$/.test(t) ? t : t + ".";
+    if (status === 400 && cfg.mode === "hermes" && cfg.hermesModel && !SAFE_ID.test(cfg.hermesModel)) {  // the model id is the only free-text field
+      const h = $("hermesHint"); h.textContent = 'Hermes model "' + cfg.hermesModel + '" isn\'t a valid id.'; h.hidden = false; $("aiCfg").open = true;
+      return noReply(msg, recips, esc(h.textContent), "", err);
+    }
+    if (status !== 502) return noReply(msg, recips, esc(end(err)), "", err);
+    const reason = splitFail(fails[0])[1], hint = (FAIL_HINTS.find(([re]) => re.test(reason)) || [])[1];  // the main route's reason; the fallbacks' stay in details
+    noReply(msg, recips, esc((hint || end(clip(reason.split("\n")[0], 140))) + (n > 1 ? " All " + n + " routes failed." : "")),
+      "<details><summary>details</summary>" + fails.map((f) => { const [rt, why] = splitFail(f); return "<div>" + esc(rt ? rt + ": " + why : why) + "</div>"; }).join("") + "</details>", err);
+  }
+  function noReply(msg, recips, text, details, full) {  // text and details are already escaped
+    const p = recips[0], name = esc(first(p.name));
+    p.activity = "couldn't reply";
+    if (msg === statusMsg) setStatus("No reply from " + name + ". " + text, "error", full);
+    const li = feed("<b>" + name + "</b> couldn't reply. " + text + " " + details + ' <button type="button" class="btn ghost sm" data-retry>Retry</button>', "error");
+    li.retry = () => {
+      if (!S.auto) return setStatus("Paused: press Run, then Retry.");  // pause holds AI calls too
+      if (li.contains(document.activeElement)) $("feed").focus();  // removing the focused button would drop focus to <body>
+      li.remove(); statusMsg = msg; const ok = askClaude(msg, recips); setStatus(ok ? "Asking " + name + " again" : "AI replies are off", ok ? "pending" : "");
+    };
   }
 
+  // ---------- controls ----------
+  function setAuto(on) {  // pause freezes motion, deliveries and AI calls; the button, the clock and the floor all say so
+    S.auto = on; const b = $("autoMode");
+    b.classList.toggle("on", on); b.classList.toggle("off", !on); b.textContent = on ? "Pause" : "Run";
+    $("clock").classList.toggle("paused", !on); $("floorwrap").classList.toggle("paused", !on); nextPanel = 0;
+  }
+  function onFilter() {  // highlight dims the rest; an empty combination says so once
+    S.filter = $("teamFilter").value; S.chapterFilter = $("chapterFilter").value;
+    $("teamFilter").classList.toggle("active", S.filter !== "all"); $("chapterFilter").classList.toggle("active", S.chapterFilter !== "all");
+    if (S.filter !== "all" && S.chapterFilter !== "all" && !S.people.some(matches)) feed("Nobody is in both " + esc(TEAMS[S.filter].name) + " and the " + esc(CHAPTERS[S.chapterFilter].label) + " chapter", "event");
+    renderInspector(); nextPanel = 0;
+  }
+  function standup() {  // the highlighted squad, else the open team card, else the next squad in the rotation
+    const t = standupTarget(), rotation = S.filter === "all" && S.selectedKind !== "team";
+    if (startMeeting("standup", t)) { if (rotation) S.standupIdx++; }
+    else feed(esc(TEAMS[t].name) + " stand-up skipped: the team is busy", "event");
+    nextPanel = 0;
+  }
   function wireControls() {
-    $("autoMode").addEventListener("click", function () { S.auto = !S.auto; this.classList.toggle("on", S.auto); this.classList.toggle("off", !S.auto); this.textContent = S.auto ? "auto mode on" : "auto mode off"; });
-    $("speed").addEventListener("change", function () { S.speed = parseFloat(this.value); });
-    $("teamFilter").addEventListener("change", function () { S.filter = this.value; });
-    $("chapterFilter").addEventListener("change", function () { S.chapterFilter = this.value; });
-    $("chatSend").addEventListener("click", sendChat);
-    $("chatInput").addEventListener("keydown", function (e) { if (e.key === "Enter") sendChat(); });
-    $("btnStandup").addEventListener("click", () => { const t = ["atlas", "nova", "orion"]; startMeeting("standup", t[S.standupIdx++ % 3]); });
-    $("btnCouncil").addEventListener("click", () => startMeeting("council"));
-    window.addEventListener("resize", fit);
+    $("autoMode").addEventListener("click", () => setAuto(!S.auto));
+    $("speed").addEventListener("change", function () { S.speed = parseFloat(this.value); $("clock").title = "Simulated time: 1 s = " + S.speed * MIN_PER_SEC + " office minutes at " + S.speed + "× speed"; });
+    $("teamFilter").addEventListener("change", onFilter); $("chapterFilter").addEventListener("change", onFilter);
+    $("btnStandup").addEventListener("click", standup);
+    $("btnCouncil").addEventListener("click", () => { if (!startMeeting("council")) feed(S.meetings.some((m) => m.kind === "council") ? "Council is already in session" : "Council skipped: the leaders are busy", "event"); nextPanel = 0; });
+    $("approvals").addEventListener("click", () => { if (S.pending.length) signOff(S.pending[0], "You approved"); });
+    $("chatForm").addEventListener("submit", (e) => { e.preventDefault(); sendChat(); });
+    // Enter that confirms an IME candidate must not send (Safari reports keyCode 229 instead of isComposing)
+    $("chatInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) e.preventDefault(); });
+    $("chatTarget").addEventListener("change", onTarget);
+    $("feedFilter").addEventListener("change", function () { $("feed").dataset.filter = this.value; });
+    const box = $("inspector"), list = $("feed");
+    box.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.hasAttribute("data-back")) return backToRoster();
+      if (b.dataset.target) { $("chatTarget").value = b.dataset.target; $("chatTarget").dispatchEvent(new Event("change")); return $("chatInput").focus(); }
+      if (b.dataset.id) selectPerson(b.dataset.id); else if (b.dataset.room) selectRoom(roomById(b.dataset.room)); else return;
+      box.focus();
+    });
+    list.addEventListener("click", (e) => {
+      const n = e.target.closest(".who[data-id], [data-retry]");
+      if (n && n.hasAttribute("data-retry")) n.closest("li").retry(); else if (n) selectPerson(n.dataset.id);
+    });
+    // hovering or focusing a name rings that person on the floor
+    const locate = (e) => { const n = (e.type === "mouseover" || e.type === "focusin") && e.target.closest("[data-id]"); S.locate = n ? n.dataset.id : null; };
+    ["mouseover", "mouseout", "focusin", "focusout"].forEach((t) => { box.addEventListener(t, locate); list.addEventListener(t, locate); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {  // an open popover closes first, then the open card
+        const pop = document.querySelector("details.pop[open]");
+        if (pop) { pop.open = false; pop.querySelector("summary").focus(); }
+        else if (S.selectedKind && !e.target.closest("input, select, textarea")) backToRoster();
+      } else if (e.key === " " && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest("input, select, textarea, button, summary, a, [tabindex]")) { e.preventDefault(); setAuto(!S.auto); }
+    });
+    // a click or focus outside an open popover closes it, so it never covers the control that has focus
+    ["click", "focusin"].forEach((t) => document.addEventListener(t, (e) => document.querySelectorAll("details.pop[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; })));
   }
 
   // ---------- loop ----------
   let last = 0;
   function loop(t) {
-    if (!last) last = t; const dt = Math.min(0.05, (t - last) / 1000); last = t; S.time += dt;
-    if (S.auto) {
+    requestAnimationFrame(loop);  // first, so one exception can't stop the office for good
+    if (!last) last = t; const dt = Math.min(0.05, (t - last) / 1000); last = t;
+    if (S.auto) {  // paused = nothing moves, not even decoration
+      S.time += dt;
       const dm = dt * S.speed * MIN_PER_SEC; S.simMin += dm;
-      if (S.simMin >= 23 * 60) { S.simMin = 9 * 60; S.day++; S.shippedToday = 0; S.lunchDone = false; S.nextStandup = 9 * 60 + 25; S.nextReview = 9 * 60 + 80; S.nextDecision = 9 * 60 + 140; S.nextChapter = 9 * 60 + 55; S.nextUpskill = 9 * 60 + 30; feed("— Day " + S.day + " begins —", "event"); }
-      advance(dm); maybeConversation(dm); schedule(); updateMeetings(); updateTalks();
+      if (S.simMin >= 23 * 60) newDay();
+      advance(dm); maybeConversation(dm); schedule(); updateMeetings(); updateTalks(); tickApprovals(dm);
+      moveTick(dt);
     }
-    moveTick(dt); deliverChat(dt); render(); domTick(); requestAnimationFrame(loop);
+    deliverChat(); render(); domTick();
   }
 
-  build(); wireControls(); loadClaudeConfig();
-  feed("Office opened — Sprint 1, Day 1. Walled floor online: 5 team rooms, all-hands, cafeteria & lounge.", "event");
+  build(); wireFloor(); buildLegend(); buildChatTargets(); renderInspector(); wireControls(); loadClaudeConfig();
+  feed("Day 1, 09:00. A simulated office: " + S.people.length + " people in " + ROOMS_DEF.filter((rm) => rm.team).length + " squad rooms, plus all-hands and the cafeteria. Click anyone to see what they are working on.", "event");
   requestAnimationFrame(loop);
 })();

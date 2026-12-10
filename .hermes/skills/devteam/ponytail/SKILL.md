@@ -10,6 +10,7 @@ argument-hint: "[lite|full|ultra|off]"
 license: MIT
 source: https://github.com/DietrichGebert/ponytail
 ---
+<!-- devteam:generated from skills/ponytail/SKILL.md by scripts/sync_harnesses.py; edit skills/ponytail/SKILL.md, not this file -->
 
 > Vendored from [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) (MIT).
 > Used by the Developer, Architect, and Reviewer roles to avoid over-engineering.

@@ -4,84 +4,123 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AI Dev Team · Office</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%232f343d'/%3E%3Crect x='1' y='1' width='3' height='3' fill='%23db2777'/%3E%3Crect x='5' y='1' width='2' height='3' fill='%2365a30d'/%3E%3Crect x='1' y='5' width='2' height='2' fill='%23f59e0b'/%3E%3Crect x='4' y='5' width='3' height='2' fill='%23dc2626'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div class="app">
     <header class="titlebar">
-      <div class="lights"><span class="l r"></span><span class="l y"></span><span class="l g"></span></div>
-      <div class="logo"><span class="logo-mark"></span> AI DEV TEAM</div>
-      <div class="ver">v0.4.0</div>
-      <button id="autoMode" class="automode on" title="Toggle auto mode (run/pause the floor)">auto mode on</button>
-      <div class="spacer"></div>
+      <div class="brand">
+        <h1 class="logo" title="AI Dev Team v0.4.0"><svg class="logo-mark" viewBox="0 0 8 8" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true"><rect width="8" height="8" fill="#2f343d"/><rect x="1" y="1" width="3" height="3" fill="#db2777"/><rect x="5" y="1" width="2" height="3" fill="#65a30d"/><rect x="1" y="5" width="2" height="2" fill="#f59e0b"/><rect x="4" y="5" width="3" height="2" fill="#dc2626"/></svg>AI DEV TEAM <span class="ver">v0.4.0</span></h1>
+        <details class="pop about" id="memChip">
+          <summary class="btn sm" aria-label="What am I looking at?">?</summary>
+          <div class="popbody aboutpop">
+            <p>A live simulation of the AI dev team: 33 people in 6 squads (the walled rooms) and 7 chapters (shirt colors). Their tickets, meetings and shipping are simulated.</p>
+            <p>Click anyone, on the floor or in the side panel, to see their work. Use "Instruct the team" to give a squad or a person an instruction. With AI replies on, they answer through your own Claude (or Hermes) via office/server.py. Replies run in a private temp folder outside your repo: Claude with no tools, Hermes with your own Hermes tool settings.</p>
+            <p>The team's durable notes live in the Obsidian vault in vault/.</p>
+          </div>
+        </details>
+      </div>
       <div class="tools">
-        <button id="btnStandup" class="tbtn">stand-up</button>
-        <button id="btnCouncil" class="tbtn">convene council</button>
-        <select id="speed" class="tbtn" title="Speed">
-          <option value="1">1×</option>
-          <option value="2" selected>2×</option>
-          <option value="4">4×</option>
-        </select>
-        <select id="teamFilter" class="tbtn" title="Highlight a squad">
-          <option value="all">all squads</option>
-          <option value="leadership">Leadership</option>
-          <option value="atlas">Team Atlas</option>
-          <option value="nova">Team Nova</option>
-          <option value="orion">Team Orion</option>
-          <option value="platform">Platform</option>
-          <option value="upskilling">Upskilling (L&amp;D)</option>
-        </select>
-        <select id="chapterFilter" class="tbtn" title="Highlight a chapter (craft across squads)">
-          <option value="all">all chapters</option>
-          <option value="product">Product</option>
-          <option value="design">Design</option>
-          <option value="architecture">Architecture</option>
-          <option value="engineering">Engineering</option>
-          <option value="quality">Quality</option>
-          <option value="platform">Platform</option>
-          <option value="enablement">Enablement</option>
-        </select>
-        <div class="lnd" id="lnd" title="Upskilling improvements rolled out org-wide">L&amp;D · 0</div>
-        <div class="approvals zero" id="approvals">approvals · 0</div>
-        <div class="clock" id="clock">09:00</div>
+        <div class="group" role="group" aria-label="Meetings">
+          <button id="btnStandup" class="btn" type="button" title="Call a stand-up for the squad named on the button">Stand-up · Atlas</button>
+          <button id="btnCouncil" class="btn" type="button" title="Convene the leadership council to decide an open question">Council</button>
+        </div>
+        <div class="group" role="group" aria-label="Highlight">
+          <select id="teamFilter" class="select" aria-label="Highlight a squad" title="Highlight one squad's people">
+            <option value="all">All squads</option><option value="leadership">Leadership</option><option value="atlas">Team Atlas</option><option value="nova">Team Nova</option><option value="orion">Team Orion</option><option value="platform">Platform</option><option value="upskilling">Upskilling (L&amp;D)</option>
+          </select>
+          <select id="chapterFilter" class="select" aria-label="Highlight a chapter" title="Highlight one chapter across all squads, e.g. every designer">
+            <option value="all">All chapters</option><option value="product">Product</option><option value="design">Design</option><option value="architecture">Architecture</option><option value="engineering">Engineering</option><option value="quality">Quality</option><option value="platform">Platform</option><option value="enablement">Enablement</option>
+          </select>
+        </div>
+      </div>
+      <div class="status">
+        <div class="group" role="group" aria-label="Counters">
+          <span id="lnd" class="readout zero" title="Simulated: practices the office&#39;s Upskilling (L&amp;D) team has adopted. The real cycle is scripts/upskill.py.">Improvements <b>0</b></span>
+          <button id="approvals" class="btn approvals zero" type="button" aria-disabled="true" title="Council decisions waiting for your sign-off">Approvals <b>0</b></button>
+        </div>
+        <div class="group" role="group" aria-label="Time">
+          <button id="autoMode" class="btn automode on" type="button" title="Auto mode: run or pause the floor (Space)">Pause</button>
+          <select id="speed" class="select" aria-label="Simulation speed">
+            <option value="1">1× speed</option><option value="2" selected>2× speed</option><option value="4">4× speed</option>
+          </select>
+          <span id="clock" class="clock" title="Simulated time: 1 s = 6 office minutes at 2× speed">Day 1 · 09:00</span>
+        </div>
       </div>
     </header>
 
     <div class="body">
-      <div class="stage" id="stage">
-        <canvas id="floor"></canvas>
-        <div class="board" id="board"></div>
-        <div class="chip" id="memChip">memory · minilm · obsidian vault</div>
-        <div class="legend" id="legend"></div>
-        <div class="chatdock" id="chatdock">
-          <div class="chatdock-head">Instruct the team <span class="muted" id="queueCount"></span></div>
-          <select id="chatTarget" class="chatsel"></select>
-          <div class="chatrow">
-            <input id="chatInput" class="chatinput" placeholder="Tell them what to build or fix…" />
-            <button id="chatSend" class="chatsend">Send</button>
+      <main class="stage" id="stage">
+        <div class="stagebar">
+          <div class="board" id="board" role="group" aria-label="Floor status">
+            <div class="stat s-work" title="At their desks on a ticket"><b id="stWork">0</b><span>working</span></div>
+            <div class="stat s-review" title="Code reviewers at their desks"><b id="stReview">0</b><span>reviewing</span></div>
+            <div class="stat s-test" title="QA at their desks"><b id="stTest">0</b><span>testing</span></div>
+            <div class="stat s-meet" title="In, or walking to, a stand-up, review, council or chapter sync"><b id="stMeet">0</b><span>in meetings</span></div>
+            <div class="stat s-break" title="At lunch" hidden><b id="stBreak">0</b><span>on break</span></div>
+            <div class="stat s-ship" title="Tickets finished since 09:00"><b id="stShip">0</b><span>shipped today</span></div>
           </div>
-          <label class="chatprio"><input type="checkbox" id="chatPriority" /> priority · jump the queue</label>
-          <div class="chatrow claudecfg" id="claudeCfg" title="How the team gets real replies (needs python3 office/server.py)">
-            <select id="claudeMode" class="chatsel" aria-label="AI access"><option value="off">AI off</option></select>
-            <select id="claudeModel" class="chatsel" aria-label="Claude model"></select>
-            <select id="claudeEffort" class="chatsel" aria-label="Claude thinking level" title="Claude thinking level (effort). Hermes uses its own agent.reasoning_effort setting."></select>
+          <details class="pop legendbox" id="legendBox">
+            <summary class="btn sm">Legend</summary>
+            <div class="popbody legend" id="legend"></div>
+          </details>
+          <div class="zoomctl" role="group" aria-label="Floor zoom">
+            <button id="zoomOut" class="btn sm" type="button" aria-label="Zoom out" title="Zoom out (-)">−</button>
+            <button id="zoomIn" class="btn sm" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
+            <button id="zoomFit" class="btn sm" type="button" title="Show whole floor (0)">Fit</button>
           </div>
-          <div class="chatrow claudecfg" id="hermesCfg" hidden>
-            <select id="hermesProvider" class="chatsel" aria-label="Hermes provider"></select>
-            <input id="hermesModel" class="chatinput" aria-label="Hermes model" placeholder="model (empty = provider default)" />
-          </div>
-          <label class="chatprio" id="fallbackRow" hidden><input type="checkbox" id="claudeFallback" checked /> <span id="fallbackText"></span></label>
         </div>
-      </div>
-      <aside class="side">
-        <div class="card" id="inspector"></div>
+        <div class="floorwrap" id="floorwrap">
+          <canvas id="floor" role="img" aria-label="Animated pixel-art office floor. Every person and room drawn here is listed, with their current activity, in the side panel."></canvas>
+        </div>
+      </main>
+
+      <aside class="side" aria-label="People and activity">
+        <div class="card" id="inspector" role="region" aria-label="Details" tabindex="0"></div>
         <div class="card feedcard">
-          <div class="cardhead"><h3>Activity feed</h3></div>
-          <ul id="feed" class="feed"></ul>
+          <div class="cardhead">
+            <h2 id="feedTitle" class="eyebrow">Activity feed</h2>
+            <select id="feedFilter" class="select sm" aria-label="Filter the activity feed">
+              <option value="">All</option><option value="you">You</option><option value="decision">Decisions</option><option value="ship">Shipped</option><option value="event">Meetings</option>
+            </select>
+          </div>
+          <ul id="feed" class="feed" role="log" aria-labelledby="feedTitle" aria-live="off" tabindex="0"></ul>
         </div>
+        <section class="chatdock" id="chatdock" aria-labelledby="chatHead">
+          <div class="chatdock-head"><label id="chatHead" for="chatInput">Instruct the team</label><span class="muted" id="queueCount"></span></div>
+          <select id="chatTarget" class="select" aria-label="Send to"></select>
+          <form class="chatrow" id="chatForm">
+            <input id="chatInput" class="input" maxlength="2000" autocomplete="off" placeholder="What to build or fix?" />
+            <button id="chatSend" class="btn btn-primary" type="submit">Send</button>
+          </form>
+          <div id="chatStatus" class="chatstatus" role="status" aria-live="polite"></div>
+          <label class="chatprio" title="Otherwise it waits until they finish your earlier request"><input type="checkbox" id="chatPriority" /> Urgent: interrupt what they're doing for you</label>
+          <details class="aicfg" id="aiCfg">
+            <summary id="aiSummary">AI replies: off</summary>
+            <div class="cfggrid" id="claudeCfg">
+              <label for="claudeMode">Replies from</label>
+              <select id="claudeMode" class="select sm" aria-describedby="aiHint"><option value="off">Off (no replies)</option></select>
+              <label for="claudeModel" class="claudeonly">Model</label>
+              <select id="claudeModel" class="select sm claudeonly"></select>
+              <label for="claudeEffort" class="claudeonly">Thinking</label>
+              <select id="claudeEffort" class="select sm claudeonly" title="Claude thinking level (effort). Hermes uses its own agent.reasoning_effort setting."></select>
+            </div>
+            <div class="cfggrid" id="hermesCfg" hidden>
+              <label for="hermesProvider">Provider</label>
+              <select id="hermesProvider" class="select sm"></select>
+              <label for="hermesModel">Model</label>
+              <input id="hermesModel" class="input sm" placeholder="empty = provider default" autocomplete="off" aria-describedby="hermesHint" />
+            </div>
+            <p id="hermesHint" class="cfghint err" role="alert" hidden></p>
+            <label class="chatprio" id="fallbackRow" hidden><input type="checkbox" id="claudeFallback" checked /> <span id="fallbackText"></span></label>
+            <p id="aiHint" class="cfghint"></p>
+          </details>
+        </section>
       </aside>
     </div>
   </div>
+  <div id="announce" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <script src="data.js"></script>
   <script src="office.js"></script>

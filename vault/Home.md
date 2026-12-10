@@ -3,18 +3,18 @@ tags: [moc, devteam]
 ---
 # AI Dev Team — Knowledge Vault
 
-This folder is an **[Obsidian](https://obsidian.md/) vault**: the team's durable *company brain*.
+This folder is an **[Obsidian](https://obsidian.md/) vault**: the team's durable notes.
 Open it in Obsidian (*File → Open folder as vault*) for backlinks, tags, and the graph view — or
 run `python3 scripts/vault_graph.py` for a no-Obsidian `Backlinks.md` + `graph.json`.
 
 ## Maps of content
 - [[Roles]] — who's on the team
-- [[Chapters]] — the craft axis (squads × chapters)
-- [[Upskilling]] — improvements the L&D team adopts every 12 hours
+- [[Chapters]] — the roles grouped by craft
+- [[Upskilling]] — the L&D cycle and its per-cycle notes
 
 ## How it links
-Notes connect with `[[wikilinks]]` and `#tags`. The automatic upskilling cycle writes one note per
-improvement under `improvements/`, tagged by area and linked to the [[Chapters|chapter]] that owns
-it — so the graph grows on its own every 12 hours.
+Notes connect with `[[wikilinks]]` and `#tags`. The upskilling script (`scripts/upskill.py`) writes
+one note per cycle under `improvements/` with status candidate, adopted (with the commit SHA) or
+rejected, linked to [[Upskilling]].
 
 #devteam #moc

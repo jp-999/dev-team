@@ -3,8 +3,8 @@ tags: [moc, chapters]
 ---
 # Chapters
 
-Craft communities that span every squad and set standards. Full roster + leads live in
-`workflow/blackboard/chapters.md`.
+Craft groups for the roles. The roster and the standards live in
+`workflow/blackboard/chapters.md`; squads and chapter leads are office-view metaphors.
 
 - [[Product]] #product — owned by the [[orchestrator-pm]]
 - [[Design]] #design — [[designer]]

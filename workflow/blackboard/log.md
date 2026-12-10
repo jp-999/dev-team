@@ -1,12 +1,10 @@
-# Event log (append-only · replay/resume)
+# Event log (append-only)
 
-The single source of truth for what happened. Every handoff, gate, approval, and decision is
-appended here and never rewritten — so a run can be resumed after an interruption by reading
-the tail. (Adopted from Muse Code / OpenHuman / Munder event logs.)
+Only orchestrator-pm appends here (the engine does in CrewAI runs). Never rewrite a line; a run resumes from the tail.
 
-Format: `TIMESTAMP  role → next_role: one-line summary`
+Format: `<ISO time> <DT-### or -> <role> -> <next>: <summary>`
 
-<!-- Example:
-2026-11-11T21:30:00  orchestrator-pm → architect,designer: spec + plan ready, 3 user stories
-2026-11-11T21:45:00  architect → developer: contracts + data model done
+<!-- Examples:
+2026-12-10T21:30:00 - orchestrator-pm -> architect,designer: spec + plan ready (tier small, 2 ACs)
+2026-12-10T21:52:10 DT-103 developer -> reviewer: round 1 at 1a2b3c4; verify exit 0
 -->

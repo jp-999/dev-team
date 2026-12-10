@@ -1,17 +1,7 @@
 /* Office data: the org, the floor plan, and the content the simulation draws from.
  * Plain globals (classic script) so the app runs from file:// with no build step. */
 
-/* ---- Roles & colors (aligned with the repo's role tracks) ---- */
-const TRACK_COLORS = {
-  orchestration: "#3b82f6",
-  build: "#2563eb",
-  design: "#a855f7",
-  quality: "#10b981",
-  delivery: "#f59e0b",
-  leadership: "#334155",
-  enablement: "#14b8a6",
-};
-
+/* ---- Roles (aligned with the repo's role tracks; shirts use the chapter colour) ---- */
 const ROLES = {
   director:            { label: "Director of Engineering", track: "leadership" },
   head_product:        { label: "Head of Product",          track: "orchestration" },
@@ -84,7 +74,7 @@ const PEOPLE = [
   { id: "p28", name: "Victor Hugo",    role: "integrator", team: "platform", years: 7, bio: "Platform. Owns the build/release pipeline and smoke tests." },
   { id: "p29", name: "Nadia Haroun",   role: "integrator", team: "platform", years: 6, bio: "Platform/SRE. Deploys, migrations, and rollback safety." },
 
-  // Upskilling (L&D) — runs an automatic research + enablement cycle every 12 hours
+  // Upskilling (L&D) — a simulated research + enablement cycle every 12 sim-hours (the real one: scripts/upskill.py)
   { id: "p30", name: "Iris Bloom",     role: "researcher", team: "upskilling", years: 9,  bio: "Scouts new tools, papers, and practices for the whole org." },
   { id: "p31", name: "Theo Adler",     role: "trainer",    team: "upskilling", years: 8,  bio: "Turns research into playbooks and runs enablement sessions." },
   { id: "p32", name: "Nia Powell",     role: "hr",         team: "upskilling", years: 11, bio: "People ops — growth plans, staffing, and team health." },
@@ -117,7 +107,7 @@ const ROLE_CHAPTER = {
 const CHAPTERS = {
   product:      { label: "Product",      color: "#38bdf8", lead: "p02" },
   design:       { label: "Design",       color: "#a855f7", lead: "p03" },
-  architecture: { label: "Architecture", color: "#6366f1", lead: "p04" },
+  architecture: { label: "Architecture", color: "#818cf8", lead: "p04" },
   engineering:  { label: "Engineering",  color: "#2563eb", lead: "p01" },
   quality:      { label: "Quality",      color: "#22c55e", lead: "p05" },
   platform:     { label: "Platform",     color: "#f59e0b", lead: "p06" },
@@ -169,7 +159,7 @@ const SAY = {
   compliance: ["{f} needs a policy check before ship.", "Updated the security checklist.", "{other}, the license on {f} is cleared."],
 };
 
-/* Improvements the Upskilling (L&D) team rolls out org-wide each 12h cycle. */
+/* Simulated improvements the Upskilling (L&D) team adopts each 12-sim-hour cycle. */
 const UPSKILL_IMPROVEMENTS = [
   "TDD by default on risky logic",
   "Faster CI with cached builds",
@@ -187,13 +177,6 @@ const UPSKILL_FINDINGS = [
   "a new library trending on GitHub this week",
   "a Medium write-up on CI caching",
   "web search surfaced a security best-practice",
-];
-
-const MEETINGS = [
-  { id: "standup",  label: "Stand-up",        room: null,      pick: "team" },
-  { id: "design",   label: "Design review",   room: "everest", pick: "design" },
-  { id: "arch",     label: "Architecture sync", room: "fuji",  pick: "arch" },
-  { id: "lunch",    label: "Lunch",           room: "cafeteria", pick: "random" },
 ];
 
 const DECISIONS = [
