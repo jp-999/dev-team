@@ -1,6 +1,6 @@
 # Standard Operating Procedure (SOP)
 
-This is the pipeline the team follows in **every** harness (Cursor, Claude Code, or the
+This is the pipeline the team follows in **every** harness (Claude Code or the
 CrewAI engine). The orchestrator drives it; every other role does one job and hands back.
 
 ## The blackboard

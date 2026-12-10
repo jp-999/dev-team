@@ -585,6 +585,39 @@
       S.envelopes.push({ sx: LOGW / 2, sy: 2 * TILE, tx: p.x, ty: p.y - 16, t: 0, dur: 1.2 });
     });
     feed('<span class="who">You</span> → ' + targetLabel(msg.target) + " (" + recips.length + ") — delivered: " + msg.text, "event");
+    askClaude(msg, recips);
+  }
+
+  // ---------- Claude (real replies via office/server.py; subscription or API key) ----------
+  const CLAUDE_KEY = "office.claude";
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  function fillSel(id, values, labels) { $(id).innerHTML += values.map((v) => '<option value="' + v + '">' + (labels ? labels[v] : v) + "</option>").join(""); }
+  function loadClaudeConfig() {
+    fetch("/api/claude/config").then((r) => r.json()).then((cfg) => {
+      fillSel("claudeMode", cfg.modes, { subscription: "My plan", api: "API key" });
+      fillSel("claudeModel", cfg.models, Object.fromEntries(cfg.models.map((m) => [m, m.replace("claude-", "").replace(/-(\d)-(\d)$/, " $1.$2")])));
+      fillSel("claudeEffort", cfg.efforts, null);
+      const saved = JSON.parse(localStorage.getItem(CLAUDE_KEY) || "null") || cfg.defaults;
+      ["mode", "model", "effort"].forEach((k) => { const el = $("claude" + k[0].toUpperCase() + k.slice(1)); el.value = saved[k] || cfg.defaults[k]; if (!el.value) el.value = cfg.defaults[k]; });
+      ["claudeMode", "claudeModel", "claudeEffort"].forEach((id) => $(id).addEventListener("change", () => localStorage.setItem(CLAUDE_KEY, JSON.stringify(claudeSettings()))));
+    }).catch(() => { $("claudeCfg").title = "Claude is off: open the office through python3 office/server.py to enable it."; ["claudeModel", "claudeEffort"].forEach((id) => { $(id).disabled = true; }); });
+  }
+  function claudeSettings() { return { mode: $("claudeMode").value, model: $("claudeModel").value, effort: $("claudeEffort").value }; }
+  function askClaude(msg, recips) {
+    const cfg = claudeSettings();
+    if (cfg.mode === "off" || !recips.length) return;
+    // One call per delivery: the first recipient answers on behalf of the group.
+    const p = recips[0], who = recips.length === 1 ? p.name + ", the " + (ROLES[p.role] || {}).label + " on Team " + TEAMS[p.team].name : "the lead of " + targetLabel(msg.target);
+    const prompt = "You are " + who + " in an AI software dev team. The human manager gives you this instruction:\n\n" + msg.text + "\n\nReply in 2-4 sentences, in character: what you will do first and any question you have.";
+    p.activity = "asking Claude…";
+    fetch("/api/claude", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ prompt: prompt }, cfg)) })
+      .then((r) => r.json())
+      .then((res) => {
+        if (res.error) return feed("Claude (" + cfg.mode + ") error: " + esc(res.error), "event");
+        p.activity = "on your request";
+        feed('<span class="who">' + esc(first(p.name)) + "</span> → You: " + esc(res.reply) + ' <span class="ts">[' + esc(res.model + " · " + res.effort + " · " + res.mode) + "]</span>");
+      })
+      .catch((e) => feed("Claude unreachable: " + esc(e.message), "event"));
   }
 
   function wireControls() {
@@ -611,7 +644,7 @@
     moveTick(dt); deliverChat(dt); render(); domTick(); requestAnimationFrame(loop);
   }
 
-  build(); wireControls();
+  build(); wireControls(); loadClaudeConfig();
   feed("Office opened — Sprint 1, Day 1. Walled floor online: 5 team rooms, all-hands, cafeteria & lounge.", "event");
   requestAnimationFrame(loop);
 })();

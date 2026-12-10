@@ -2,22 +2,20 @@
 
 A cross-harness team of role agents — **PM/Orchestrator, Architect, Designer, Developer,
 Reviewer, QA, Integrator** — that coordinate through shared files to take a request from
-idea to shippable change. The same role definitions run in **Cursor**, **Claude Code**, and
-an autonomous **CrewAI** engine.
+idea to shippable change. The same role definitions run in **Claude Code** and an autonomous
+**CrewAI** engine.
 
-> This file is the operating manual. Cursor and Claude Code both read it automatically.
+> This file is the operating manual. Claude Code reads it automatically (via `CLAUDE.md`).
 
 ## How to run it
 
-- **Cursor** — ask the agent to build something; it follows this manual as the
-  orchestrator and pulls in the per-role rules from `.cursor/rules/`.
 - **Claude Code** — run `/devteam <what to build>`, or just ask; the orchestrator delegates
   to the subagents in `.claude/agents/` via the Task tool. To use the team from **any** project,
   install it user-wide: `python3 scripts/sync_harnesses.py --user` (copies the roles, skills, and
   `/devteam` command into `~/.claude/`).
 - **CrewAI (autonomous)** — `cd crew && ./.venv/bin/python -m devteam.main "<what to build>"`.
 
-All three read the **same** role definitions in [`agents/`](agents/) and follow the **same**
+Both read the **same** role definitions in [`agents/`](agents/) and follow the **same**
 pipeline in [`workflow/SOP.md`](workflow/SOP.md).
 
 ## The team
@@ -74,8 +72,8 @@ When the user asks you to build, implement, design, or fix something in this pro
 1. **Act as `orchestrator-pm`** (see `agents/orchestrator-pm.md`).
 2. If `.devteam/` does not exist, create it and seed it from `workflow/blackboard/`.
 3. Follow `workflow/SOP.md`: write the spec + plan, then advance phase by phase.
-4. For each phase, **adopt the matching role file** (Cursor) or **dispatch the matching
-   subagent** (Claude Code `Task` tool), passing only the blackboard as context.
+4. For each phase, **dispatch the matching subagent** (Claude Code `Task` tool), passing only
+   the blackboard as context.
 5. Enforce the gates. On review/QA failure, loop back to the developer (max 3 rounds).
 6. Keep `state.json` and `log.md` current on every handoff.
 7. Stop at the merge gate and report what shipped and any open assumptions.
@@ -88,9 +86,8 @@ skills/              Reusable skills (ponytail, systematic-debugging, karpathy, 
 workflow/SOP.md      The pipeline every harness follows
 workflow/blackboard/ Templates for the shared coordination files
 .claude/             Generated Claude Code subagents + skills + /devteam command
-.cursor/rules/       Generated Cursor rules (one per role + orchestrator)
 crew/                Autonomous CrewAI engine (loads agents/ at runtime)
-scripts/             sync_harnesses.py — regenerates .claude and .cursor from agents/ + skills/
+scripts/             sync_harnesses.py — regenerates .claude from agents/ + skills/
 ```
 
 > Edit roles in **`agents/`** only, then run `python3 scripts/sync_harnesses.py` to

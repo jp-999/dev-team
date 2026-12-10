@@ -1,8 +1,8 @@
 # Skills
 
 Reusable, harness-agnostic skills the team's roles pull in. Canonical copies live here; the
-sync script installs them where each harness looks (`.claude/skills/` for Claude Code). Cursor
-and the CrewAI roles reference them through `AGENTS.md` and the role files.
+sync script installs them where each harness looks (`.claude/skills/` for Claude Code). The
+CrewAI roles reference them through `AGENTS.md` and the role files.
 
 | Skill | Source | What it adds | Used by |
 |-------|--------|--------------|---------|
@@ -38,4 +38,4 @@ and the CrewAI roles reference them through `AGENTS.md` and the role files.
 
 Edit a skill here, then run `python3 scripts/sync_harnesses.py`. The sync copies each
 `skills/<name>/SKILL.md` into `.claude/skills/<name>/SKILL.md` (Claude Code auto-discovers them).
-Cursor and the CrewAI engine read them via the references in `AGENTS.md` and the role files.
+The CrewAI engine reads them via the references in `AGENTS.md` and the role files.

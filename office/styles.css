@@ -114,3 +114,4 @@ h3 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: .03em; }
 .chatsend { background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 7px; padding: 7px 12px; font-size: 12px; cursor: pointer; }
 .chatsend:hover { filter: brightness(1.08); }
 .chatprio { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.claudecfg .chatsel { flex: 1; min-width: 0; padding: 4px 6px; font-size: 11px; }

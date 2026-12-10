@@ -4,8 +4,7 @@
 Single source of truth: agents/*.md (Claude Code subagent format + extra metadata).
 This script generates:
   - .claude/agents/<name>.md   (Claude Code subagents)
-  - .cursor/rules/<nn>-<name>.mdc  (Cursor rules, one per role)
-  - .cursor/rules/00-devteam-orchestrator.mdc  (how Cursor should run the team)
+  - .claude/skills/<name>/SKILL.md  (Claude Code skills)
 
 Pure standard library; runs on Python 3.9+.
 """
@@ -17,7 +16,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 AGENTS_DIR = ROOT / "agents"
 CLAUDE_DIR = ROOT / ".claude" / "agents"
-CURSOR_DIR = ROOT / ".cursor" / "rules"
 SKILLS_DIR = ROOT / "skills"
 CLAUDE_SKILLS_DIR = ROOT / ".claude" / "skills"
 
@@ -69,47 +67,6 @@ def to_claude(meta, body):
     return "\n".join(out) + "\n\n" + body.rstrip() + "\n"
 
 
-def to_cursor(meta, body):
-    desc = _as_str(meta.get("description", "")).replace('"', "'")
-    profile = _as_str(meta.get("profile", meta.get("name", "")))
-    name = _as_str(meta.get("name", ""))
-    head = [
-        "---",
-        'description: "{}"'.format(desc),
-        "globs: ",
-        "alwaysApply: false",
-        "---",
-        "",
-        "# Role: {} (`{}`)".format(profile, name),
-        "",
-        "> Generated from `agents/{}.md`. Do not edit here — edit the canonical file.".format(name),
-        "",
-    ]
-    return "\n".join(head) + body.rstrip() + "\n"
-
-
-ORCHESTRATOR_RULE = """---
-description: "AI dev team orchestration. Use whenever asked to build, implement, design, or fix a feature in this project."
-globs: 
-alwaysApply: false
----
-
-# AI Dev Team — Orchestrator
-
-When asked to build/implement/design/fix something here, act as **orchestrator-pm**
-(`agents/orchestrator-pm.md`) and follow `workflow/SOP.md`:
-
-1. Seed a `.devteam/` blackboard from `workflow/blackboard/` if absent.
-2. Write `spec.md` + `tasks.yaml`, then advance phase by phase:
-   architect -> designer -> developer -> reviewer -> qa -> integrator -> merge.
-3. For each phase, adopt the matching role in `.cursor/rules/` (or `agents/`),
-   passing only the blackboard files as context.
-4. Enforce the gates; loop review/QA failures back to the developer (max 3 rounds).
-5. Keep `.devteam/state.json` and `.devteam/log.md` current on every handoff.
-6. Stop at the merge gate and report.
-"""
-
-
 def install_user():
     """Install the generated agents, skills, and a /devteam command into ~/.claude (user scope),
     so Claude Code can use the whole team from any project. Run after the project sync."""
@@ -158,7 +115,6 @@ def main():
         print("No agents/ directory found at {}".format(AGENTS_DIR), file=sys.stderr)
         return 1
     CLAUDE_DIR.mkdir(parents=True, exist_ok=True)
-    CURSOR_DIR.mkdir(parents=True, exist_ok=True)
 
     written = []
     role_files = sorted(AGENTS_DIR.glob("*.md"))
@@ -169,22 +125,11 @@ def main():
     for path in role_files:
         meta, body = split_frontmatter(path.read_text(encoding="utf-8"))
         name = _as_str(meta.get("name") or path.stem)
-        try:
-            order = int(_as_str(meta.get("order", "99")))
-        except (TypeError, ValueError):
-            order = 99
 
         claude_path = CLAUDE_DIR / "{}.md".format(name)
         claude_path.write_text(to_claude(meta, body), encoding="utf-8")
         written.append(claude_path)
 
-        cursor_path = CURSOR_DIR / "{:02d}-{}.mdc".format(order, name)
-        cursor_path.write_text(to_cursor(meta, body), encoding="utf-8")
-        written.append(cursor_path)
-
-    orch_path = CURSOR_DIR / "00-devteam-orchestrator.mdc"
-    orch_path.write_text(ORCHESTRATOR_RULE, encoding="utf-8")
-    written.append(orch_path)
 
     # Skills: install canonical skills/<name>/SKILL.md into Claude Code's skills dir.
     skill_count = 0

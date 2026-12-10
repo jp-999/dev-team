@@ -1,6 +1,6 @@
 """Load the canonical role definitions from agents/*.md.
 
-This is the single source of truth shared with Cursor and Claude Code. Pure standard
+This is the single source of truth shared with Claude Code. Pure standard
 library so it can be imported without CrewAI installed (used by `--plan`).
 """
 from __future__ import annotations

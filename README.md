@@ -3,11 +3,13 @@
 A coordinated team of AI agents — **PM/Orchestrator, Architect, Designer, Developer,
 Reviewer, QA, and DevOps/Integrator** — that take a request from idea to a shippable change.
 
-The same role definitions run three ways:
+The same role definitions run two ways:
 
-1. **Cursor** — as rules + an orchestrator directive
-2. **Claude Code** — as subagents + a `/devteam` command
-3. **CrewAI** — as an autonomous Python engine
+1. **Claude Code** — as subagents + a `/devteam` command
+2. **CrewAI** — as an autonomous Python engine
+
+The office view can talk to real Claude using **your Claude subscription or your API key** — see
+[Use your own Claude](#8-use-your-own-claude-plan-or-api-key).
 
 This document explains **how everything works** and **how to install and run it**.
 
@@ -21,10 +23,6 @@ cd dev-team
 ```
 
 Then pick how you want to run the team:
-
-**Cursor** — open the folder in Cursor and just ask it to build something (*"Build a URL
-shortener with a web UI"*). The rules in `.cursor/rules/` and `AGENTS.md` load automatically;
-nothing to install.
 
 **Claude Code** — two ways:
 - *Inside this repo:* open the folder in Claude Code. The subagents in `.claude/agents/` and the
@@ -46,8 +44,9 @@ cd crew && ./.venv/bin/python -m pip install -e . && cp .env.example .env   # th
 ./.venv/bin/python -m devteam.main "Build a URL shortener"
 ```
 
-**Office view (optional, zero‑install):** `cd office && python3 -m http.server 8011`, then open
-http://localhost:8011/.
+**Office view (optional):** `python3 office/server.py`, then open http://localhost:8011/. To
+hook it up to your own Claude (plan or API key), see
+[Use your own Claude](#8-use-your-own-claude-plan-or-api-key).
 
 Detailed instructions for each are below.
 
@@ -55,18 +54,18 @@ Detailed instructions for each are below.
 
 ## 1. The idea in one picture
 
-There is **one source of truth** — the role definitions in [`agents/`](agents/) — and three
-consumers that all read it. Roles never call each other directly; they coordinate through a
+There is **one source of truth** — the role definitions in [`agents/`](agents/) — and two
+consumers that both read it. Roles never call each other directly; they coordinate through a
 shared **blackboard** of files.
 
 ```
                          agents/*.md  (single source of truth)
                                  │
-          ┌──────────────────────┼──────────────────────┐
-          ▼                      ▼                      ▼
-   .cursor/rules/         .claude/agents/           crew/  (CrewAI)
-   (Cursor)               + /devteam (Claude Code)  autonomous engine
-          └──────────────────────┼──────────────────────┘
+                     ┌───────────┴───────────┐
+                     ▼                       ▼
+              .claude/agents/          crew/  (CrewAI)
+          + /devteam (Claude Code)     autonomous engine
+                     └───────────┬───────────┘
                                  ▼
                     .devteam/  (shared blackboard)
           spec · tasks · architecture · design · implementation
@@ -83,7 +82,7 @@ request → PM ─┬─► Architect ─┐
 ```
 
 See [`workflow/SOP.md`](workflow/SOP.md) for the full pipeline, phases, and gates, and
-[`AGENTS.md`](AGENTS.md) for the operating manual that Cursor and Claude Code read.
+[`AGENTS.md`](AGENTS.md) for the operating manual that Claude Code reads.
 
 ---
 
@@ -124,7 +123,7 @@ multi-agent dev frameworks (MetaGPT, ChatDev, waterfall).
 
 ### 4.1 Prerequisites
 - macOS (Apple Silicon) with [Homebrew](https://brew.sh).
-- For **Cursor** / **Claude Code**: just open this folder — no install needed.
+- For **Claude Code**: just open this folder — no install needed.
 - For the **CrewAI engine**: Python 3.13 (set up below) and an LLM API key.
 
 ### 4.2 Python (already done on this machine, documented for reproducibility)
@@ -171,12 +170,7 @@ OPENAI_API_KEY=sk-...              # key for whichever provider the model uses
 
 ## 5. Usage
 
-### 5.1 Cursor
-Open this folder in Cursor and ask, e.g. *"Build a URL shortener with a web UI."* The agent
-reads `AGENTS.md`, acts as the orchestrator, and applies the per-role rules in
-`.cursor/rules/` as it moves through the pipeline, coordinating via `.devteam/`.
-
-### 5.2 Claude Code
+### 5.1 Claude Code
 
 **A) Inside this repo.** Open the folder in Claude Code and run:
 
@@ -213,7 +207,7 @@ Then:
 > Same‑named project‑level agents take precedence inside this repo, so behavior is identical
 > whether you're in the repo or elsewhere — no conflicts.
 
-### 5.3 CrewAI (autonomous)
+### 5.2 CrewAI (autonomous)
 
 ```bash
 cd crew
@@ -237,7 +231,7 @@ Everything flows from `agents/`. To change a role, add one, or remove one:
    python3 scripts/sync_harnesses.py
    ```
 
-   This rewrites `.claude/agents/` and `.cursor/rules/`. The CrewAI engine reads `agents/`
+   This rewrites `.claude/agents/` and `.claude/skills/`. The CrewAI engine reads `agents/`
    directly, so it needs no regeneration. If you add a role, also add it to the handoff
    graph `DEPENDENCIES` in `crew/devteam/roles.py`.
 
@@ -250,24 +244,75 @@ agents/                 Canonical role definitions (SOURCE OF TRUTH)
 workflow/
   SOP.md                The pipeline every harness follows
   blackboard/           Templates for the shared coordination files
-AGENTS.md               Cross-harness operating manual (Cursor + Claude Code read this)
+AGENTS.md               Operating manual (Claude Code reads this)
 CLAUDE.md               Claude Code entry (imports AGENTS.md)
 .claude/
   agents/               Generated Claude Code subagents
   commands/devteam.md   /devteam slash command
-.cursor/rules/          Generated Cursor rules (orchestrator + one per role)
 crew/                   Autonomous CrewAI engine
   devteam/              roles.py (loader) · crew.py (builder) · main.py (CLI)
   pyproject.toml        Pins Python >=3.10,<3.14 (CrewAI constraint)
   .venv/                Python 3.13 virtualenv
 scripts/
-  sync_harnesses.py     Regenerates .claude and .cursor from agents/
+  sync_harnesses.py     Regenerates .claude from agents/
                         (add --user to also install into ~/.claude for any project)
 ```
 
 ---
 
-## 8. Office view (local frontend)
+## 8. Use your own Claude (plan or API key)
+
+The office view can send your instructions to real Claude, two ways. Pick one in the chat dock's
+**Claude** dropdowns, or set the default in `office/.env`. Nothing is tied to the author's
+account: whoever runs it uses **their own** Claude.
+
+| Mode | Uses | Billing | Needs |
+|------|------|---------|-------|
+| **Subscription** (`subscription`) | Your Claude Pro/Max plan, through the Claude Code CLI (`claude -p`) | Your plan's usage limits | [Claude Code](https://claude.com/claude-code) installed and logged in |
+| **API key** (`api`) | The Anthropic API, through the official `anthropic` Python SDK | Per token, on your Console account | `ANTHROPIC_API_KEY` + `pip install anthropic` |
+
+**Models:** `claude-opus-5-5` (default) · `claude-sonnet-5-5` · `claude-haiku-5-5` · `claude-fable-5-2`
+(in subscription mode these map to the CLI aliases `opus` / `sonnet` / `haiku` / `fable`, which give
+you the latest of that family your plan includes).
+
+**Thinking level (effort):** `low` · `medium` (default) · `high` · `xhigh` · `max`. Higher means
+deeper reasoning, slower replies, and more usage. In API mode it is sent as adaptive thinking +
+`output_config.effort`; in subscription mode as `claude --effort`.
+
+### 8.1 Set it up after downloading the ZIP (or cloning)
+
+1. Unzip / clone, then open a terminal in the folder.
+2. Create your config (git-ignored, so your key never gets committed):
+   ```bash
+   cp office/.env.example office/.env
+   ```
+3. Pick **one** mode in `office/.env`:
+   - **Your subscription:** keep `CLAUDE_MODE=subscription`, install Claude Code, and log in once:
+     ```bash
+     claude        # then /login with your Claude Pro/Max account, then exit
+     ```
+   - **Your API key:** set `CLAUDE_MODE=api` and `ANTHROPIC_API_KEY=sk-ant-...`
+     (create a key at https://console.anthropic.com/), then:
+     ```bash
+     python3 -m pip install anthropic
+     ```
+4. Optionally set `CLAUDE_MODEL` and `CLAUDE_EFFORT`.
+5. Start the office server and open http://localhost:8011/:
+   ```bash
+   python3 office/server.py
+   ```
+6. In the chat dock, the three dropdowns show **mode · model · thinking level**. Change them any
+   time: your choice is saved in the browser and overrides `office/.env`. Choose
+   **Claude: off** to go back to the pure simulation.
+
+**Swapping plans:** to switch accounts, edit `office/.env` (new key / mode) and restart the server,
+or for subscription mode run `claude` → `/logout` → `/login` with the other account. In subscription
+mode the server removes `ANTHROPIC_API_KEY` from Claude Code's environment, so your plan is used
+even when a key is also set. The server listens on `127.0.0.1` only and never serves `.env`.
+
+> Opening `office/index.html` directly (without the server) still works, but Claude is off.
+
+## 9. Office view (local frontend)
 
 A zero-install, pixel-art view of the team as a living office — a real **walled floor plan** with
 per-team rooms (each a color-coded section with its own conference room), a shared **All-Hands**,
@@ -276,8 +321,8 @@ to stand-ups / reviews / the decision council, show live **activity labels** + *
 fly **desk-to-desk envelopes**, and the scene runs a **day↔night** cycle. See [`office/`](office/).
 
 ```bash
-cd office && python3 -m http.server 8011    # then open http://localhost:8011/
-# or simply open office/index.html directly
+python3 office/server.py     # then open http://localhost:8011/  (Claude replies enabled)
+# or simply open office/index.html directly (simulation only)
 ```
 
 **Instruct the team (chat).** The right panel has an *Instruct the team* box — pick a **person, a
@@ -300,7 +345,7 @@ the *company brain* grows itself. Open `vault/` in Obsidian (*Open folder as vau
 
 It's a local **simulation** today, structured to later bind to the real `.devteam/` blackboard.
 
-## 9. Skills & external tools
+## 10. Skills & external tools
 
 Roles pull in reusable skills, vendored in [`skills/`](skills/) and installed into `.claude/skills/`
 by `scripts/sync_harnesses.py`:
@@ -321,11 +366,9 @@ pip install graphifyy && graphify install
 
 See [`skills/README.md`](skills/README.md) for the full catalog and per-harness install.
 
-## 10. Notes & troubleshooting
+## 11. Notes & troubleshooting
 
 - **"CrewAI won't install on 3.14/3.15"** — expected. Use the 3.13 venv; that's why it exists.
 - **Changing default Python back** — remove the `brew shellenv` line from `~/.zprofile`.
-- **No API key?** `--plan` and all the Cursor/Claude Code flows work without one; only the
+- **No API key?** `--plan` and all the Claude Code flows work without one; only the
   autonomous CrewAI *run* needs a key.
-- **Design rationale & framework comparison** — see the landscape canvas:
-  `.cursor/projects/.../canvases/ai-dev-team-landscape.canvas.tsx` (open it beside the chat).

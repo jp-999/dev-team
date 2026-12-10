@@ -14,13 +14,16 @@ activity feed logs it all.
 open index.html        # macOS
 ```
 
-**Option B — local server:**
+**Option B — local server with real Claude replies:**
 
 ```
-cd office
-python3 -m http.server 8011
+python3 office/server.py
 # then open http://localhost:8011/
 ```
+
+The chat dock's **Claude** dropdowns pick the mode (your **subscription** via Claude Code, or an
+**API key**), the model, and the thinking level. Defaults come from `office/.env`
+(copy `office/.env.example`). Full setup: the main README, section 8.
 
 ## What you'll see
 

@@ -61,6 +61,11 @@
             <button id="chatSend" class="chatsend">Send</button>
           </div>
           <label class="chatprio"><input type="checkbox" id="chatPriority" /> priority · jump the queue</label>
+          <div class="chatrow claudecfg" id="claudeCfg" title="How the team reaches Claude (needs python3 office/server.py)">
+            <select id="claudeMode" class="chatsel" aria-label="Claude access"><option value="off">Claude off</option></select>
+            <select id="claudeModel" class="chatsel" aria-label="Claude model"></select>
+            <select id="claudeEffort" class="chatsel" aria-label="Thinking level" title="Thinking level (effort)"></select>
+          </div>
         </div>
       </div>
       <aside class="side">
