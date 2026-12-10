@@ -1,18 +1,23 @@
 # Design (UX) — <project name>
 
 > Owner: designer · Status: draft
-> If the feature has no UI, state that here and hand off.
+> If the feature has no UI, replace everything below with "No UI: <reason>" and return.
 
 ## User flows
 1. <flow name>: <step> → <step> → <step>
 
 ## Screens / states
-| Screen | Purpose | States (empty / loading / error / success) |
-|--------|---------|---------------------------------------------|
+| Screen | Purpose | States: empty / loading / error / success / long content (offline only if the spec needs it) |
+|--------|---------|-----------------------------------------------------------------------------------------------|
 | <name> | <what the user does here> | <notes per state> |
 
+## AC coverage
+| AC | flow | screen |
+|----|------|--------|
+| AC1 | <flow> | <screen> |
+
 ## Component inventory
-- <component> — <props / behavior>
+- <component> — props, states, and the data the screen needs (field names)
 
 ## Design tokens
 | Token | Value |

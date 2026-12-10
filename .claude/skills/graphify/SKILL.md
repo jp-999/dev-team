@@ -5,6 +5,7 @@ license: MIT
 source: https://github.com/Graphify-Labs/graphify
 requires_tool: "pip install graphifyy && graphify install"
 ---
+<!-- devteam:generated from skills/graphify/SKILL.md by scripts/sync_harnesses.py; edit skills/graphify/SKILL.md, not this file -->
 
 > Pointer skill for [graphify](https://github.com/Graphify-Labs/graphify). Unlike the other vendored
 > skills, graphify needs a local engine to do anything — this file is intentionally short.

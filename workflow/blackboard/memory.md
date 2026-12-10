@@ -1,17 +1,19 @@
-# Project memory — the "company brain"
+# Project memory
 
-> Shared, long-lived memory every role reads **before** acting and appends learnings to **after**.
-> Keep it compressed: durable facts, decisions, and conventions — never raw transcripts.
-> (Adopted from OpenHuman / Keystroke / Munder Difflin memory layers.)
+> Only orchestrator-pm writes this file: it appends the learnings from each HANDOFF block and one Retro line per run. Every delivery role reads it before acting. Keep it short: durable facts, decisions, conventions.
 
 ## Conventions & facts
-- <stack, patterns, naming rules, gotchas discovered while building>
+- <stack, patterns, naming rules, gotchas>
 
 ## Decisions (with rationale)
-- <YYYY-MM-DD · decision · why · ticket key>
+- <YYYY-MM-DD · decision · why · DT key>
 
 ## Per-role learnings
+### orchestrator-pm
+-
 ### architect
+-
+### designer
 -
 ### developer
 -
@@ -21,3 +23,6 @@
 -
 ### integrator
 -
+
+## Retro
+<!-- one line per run; format: SOP § Retro -->

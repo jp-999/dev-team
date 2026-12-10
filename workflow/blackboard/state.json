@@ -1,5 +1,11 @@
 {
   "project": "<project name>",
+  "run_id": null,
+  "request": null,
+  "status": "active",
+  "tier": null,
+  "tier_reason": null,
+  "branch": null,
   "phase": "spec",
   "current_owner": "orchestrator-pm",
   "revisions": 0,
@@ -17,10 +23,8 @@
     "deliver": false,
     "merge": false
   },
-  "approvals": { "pending": [], "resolved": [] },
-  "circuit_breaker": { "state": "ok", "consecutive_failures": 0, "budget_usd": null, "spent_usd": 0 },
+  "circuit_breaker": { "state": "ok" },
   "memory": ".devteam/memory.md",
-  "mailbox": ".devteam/mailbox.md",
   "event_log": ".devteam/log.md",
   "updated_at": null
 }
